@@ -1,0 +1,411 @@
+{
+  "definitions": {
+    "party": { "name": "string", "address": "string", "phone": "string", "email": "string", "tax_id": "string: tax or VAT or RFC number as printed (business identifier)" },
+    "line_item": {
+      "sku": "string",
+      "description": "string",
+      "quantity": "number",
+      "uom": "string: unit of measure",
+      "unit_price": "money",
+      "amount": "money: line total as printed"
+    },
+    "txn": {
+      "date": "date",
+      "description": "string",
+      "debit": "money: positive number, null if this row is not a debit",
+      "credit": "money: positive number, null if this row is not a credit",
+      "balance": "money: running balance if printed"
+    }
+  },
+
+  "templates": [
+    {
+      "type": "invoice",
+      "label": "Invoice",
+      "group": "business",
+      "description": "Vendor invoice for goods or services, including foreign-language invoices and invoices with stamps.",
+      "hints": "Invoice number, bill to, line items, subtotal, tax, total, due date, factura.",
+      "fields": {
+        "invoice_number": "string",
+        "invoice_date": "date",
+        "due_date": "date",
+        "payment_terms": "string",
+        "po_number": "string",
+        "customer_id": "string",
+        "vendor": "$party",
+        "bill_to": "$party",
+        "currency": "string: ISO code (USD, MXN...)",
+        "language": "string",
+        "line_items": ["$line_item"],
+        "subtotal": "money",
+        "fuel_surcharge": "money",
+        "tax_label": "string: e.g. Sales Tax, IVA",
+        "tax_rate": "number: as a decimal, 0.055 for 5.5%",
+        "tax": "money",
+        "total": "money: the final amount due",
+        "payment_method": "string",
+        "stamp_text": "string: text of any stamp such as PAID",
+        "watermark": "string"
+      },
+      "rules": [
+        "Read through stamps and watermarks; they are not data.",
+        "Numbers like 1.234,56 are European format: return 1234.56.",
+        "Quantities may be decimals (catch weight)."
+      ]
+    },
+
+    {
+      "type": "receipt",
+      "label": "Receipt",
+      "group": "business",
+      "description": "Point-of-sale receipt, thermal or photographed.",
+      "hints": "Merchant, transaction id, items, auth code, card last 4.",
+      "fields": {
+        "merchant": "string",
+        "date": "date",
+        "time": "string",
+        "transaction_id": "string",
+        "line_items": [{ "description": "string", "quantity": "number", "unit_price": "money", "amount": "money" }],
+        "subtotal": "money",
+        "tax_rate": "number: decimal",
+        "tax": "money",
+        "total": "money",
+        "payment_method": "string: card brand and last 4 only",
+        "auth_code": "string",
+        "items_sold": "integer"
+      }
+    },
+
+    {
+      "type": "w9",
+      "expects_money": false,
+      "label": "Form W-9",
+      "group": "business",
+      "description": "IRS Request for Taxpayer Identification Number.",
+      "hints": "Taxpayer identification number, federal tax classification, exempt payee code.",
+      "fields": {
+        "name": "string",
+        "business_name": "string",
+        "tax_classification": "string",
+        "exempt_payee_code": "string",
+        "address": "string",
+        "city_state_zip": "string",
+        "account_numbers": "string",
+        "tin_type": "enum(EIN|SSN)",
+        "tin_present": "boolean",
+        "tin_masked": "string: last 4 characters only, e.g. ***-**-4321",
+        "signature_present": "boolean",
+        "signature_date": "date"
+      },
+      "rules": ["Never output a full TIN. Only the last four characters in tin_masked."]
+    },
+
+    {
+      "type": "bank_statement",
+      "label": "Bank / credit union statement",
+      "group": "business",
+      "description": "Checking, savings or combined deposit statement for a business or an individual, including multi-page and Spanish-language statements.",
+      "hints": "Beginning balance, ending balance, transactions, deposits, withdrawals, saldo final.",
+      "fields": {
+        "bank_name": "string",
+        "account_holder": "string",
+        "care_of": "string: C/O or power-of-attorney line if present",
+        "statement_period_start": "date",
+        "statement_period_end": "date",
+        "currency": "string",
+        "accounts": [
+          {
+            "label": "string",
+            "account_type": "enum(checking|savings|money_market|cd|other)",
+            "masked_number": "string: last 4 only",
+            "beginning_balance": "money",
+            "ending_balance": "money",
+            "liquidity": "enum(liquid|partial|illiquid): CDs with a penalty are partial"
+          }
+        ],
+        "all_accounts_total": "money: a combined 'TOTAL ALL ACCOUNTS' line if printed. This is a subtotal, never an extra account.",
+        "total_debits": "money",
+        "total_credits": "money",
+        "transaction_count": "integer: leave null; it is computed from the transactions list",
+        "transactions": ["$txn"],
+        "income_streams": [
+          { "source": "string", "monthly_amount": "money", "is_net_of_deductions": "boolean: a Social Security deposit is net of Medicare premiums", "note": "string" }
+        ],
+        "transfers": [
+          {
+            "date": "date",
+            "amount": "money",
+            "direction": "enum(out|in|internal)",
+            "recipient": "string",
+            "memo": "string",
+            "is_gift": "enum(yes|no|ambiguous)",
+            "lookback_relevant": "boolean"
+          }
+        ],
+        "image_pages_note": "string: if some payees only appear on check images, say which check numbers resolved to which payee"
+      },
+      "rules": [
+        "Extract EVERY transaction on EVERY page. Do not summarise or stop early. Running balances should reconcile: if they do not, say so in conflicts.",
+        "Debits and credits are positive numbers in their own columns.",
+        "The combined 'TOTAL ALL ...' line is a subtotal, not an account.",
+        "Fill income_streams, transfers (gifts, money sent to people, own-account moves) only when the holder is an individual. Own-account transfers are direction internal, lookback_relevant false.",
+        "If the summary section disagrees with the transaction detail, list the difference in conflicts. Do not silently choose one.",
+        "Pending items that are not yet in the balance are not part of the balance.",
+        "Spanish labels: Saldo final = ending balance, Depósito = deposit, regalo = gift. Dates may be DD/MM/YYYY: keep them as printed.",
+        "A check line that shows only a number takes its payee from the check-image page if one exists."
+      ]
+    },
+
+    {
+      "type": "purchase_order",
+      "label": "Purchase order",
+      "group": "business",
+      "description": "Buyer's purchase order.",
+      "hints": "PO number, buyer, supplier, ship via, FOB, approved by.",
+      "fields": {
+        "po_number": "string",
+        "po_date": "date",
+        "buyer": "string",
+        "supplier": "string",
+        "requested_delivery": "date",
+        "ship_via": "string",
+        "fob": "string",
+        "line_items": ["$line_item"],
+        "total": "money",
+        "approved_by": "string"
+      }
+    },
+
+    {
+      "type": "service_request_form",
+      "expects_money": false,
+      "label": "Service request form",
+      "group": "business",
+      "description": "Pre-printed maintenance or service request, often handwritten.",
+      "hints": "Requested by, department, equipment id, priority, problem description.",
+      "fields": {
+        "form_title": "string",
+        "request_date": "date",
+        "requested_by": "string",
+        "department": "string",
+        "phone_ext": "string",
+        "equipment_id": "string",
+        "equipment_description": "string",
+        "priority": "string: the checked option",
+        "problem_description": "string",
+        "requested_completion": "date",
+        "supervisor_approval": "string"
+      }
+    },
+
+    {
+      "type": "credit_memo",
+      "label": "Credit memo",
+      "group": "business",
+      "description": "Vendor credit memo, often a low-resolution fax.",
+      "hints": "Credit memo number, original invoice, total credit, fax header.",
+      "fields": {
+        "credit_memo_number": "string",
+        "date": "date",
+        "original_invoice": "string",
+        "vendor": "string",
+        "customer": "string",
+        "line_items": ["$line_item"],
+        "subtotal": "money",
+        "tax": "money",
+        "total_credit": "money",
+        "fax_header": "string"
+      }
+    },
+
+    {
+      "type": "packing_list",
+      "expects_money": false,
+      "label": "Packing list",
+      "group": "business",
+      "description": "Shipment packing list, often a dense table.",
+      "hints": "Cartons, carrier, PRO number, weight, ship to.",
+      "fields": {
+        "packing_list_number": "string",
+        "ship_date": "date",
+        "po_number": "string",
+        "shipper": "string",
+        "ship_to": "string",
+        "carrier": "string",
+        "pro_number": "string",
+        "total_cartons": "integer",
+        "line_items": [
+          { "line": "integer", "sku": "string", "description": "string", "quantity": "number", "uom": "string", "carton": "string", "weight_lb": "number" }
+        ],
+        "total_quantity": "number",
+        "total_weight_lb": "number"
+      },
+      "rules": ["Extract every row of the table. Do not stop early."]
+    },
+
+    {
+      "type": "utility_bill",
+      "label": "Utility bill",
+      "group": "business",
+      "description": "Electric, gas or water bill.",
+      "hints": "Account number, kWh used, service address, amount due.",
+      "fields": {
+        "utility": "string",
+        "account_number": "string",
+        "service_address": "string",
+        "statement_date": "date",
+        "billing_period": "string",
+        "kwh_used": "number",
+        "previous_balance": "money",
+        "payments_received": "money",
+        "current_charges": "money",
+        "amount_due": "money",
+        "due_date": "date"
+      }
+    },
+
+    {
+      "type": "bill_of_lading",
+      "expects_money": false,
+      "label": "Bill of lading",
+      "group": "business",
+      "description": "Freight bill of lading, often a faint carbon copy.",
+      "hints": "SCAC, PRO number, trailer, seal, NMFC, freight class.",
+      "fields": {
+        "bol_number": "string",
+        "date": "date",
+        "shipper": "string",
+        "consignee": "string",
+        "carrier": "string",
+        "scac": "string",
+        "pro_number": "string",
+        "trailer_number": "string",
+        "seal_number": "string",
+        "freight_terms": "string",
+        "handling_units": "integer",
+        "package_type": "string",
+        "total_weight_lb": "number",
+        "freight_class": "string",
+        "nmfc": "string",
+        "description": "string",
+        "condition": "string"
+      }
+    },
+
+    {
+      "type": "remittance_advice",
+      "label": "Remittance advice (EOP)",
+      "group": "business",
+      "description": "Payer remittance with per-claim adjustment codes.",
+      "hints": "CARC codes, patient responsibility, EFT trace number, claims, NPI.",
+      "fields": {
+        "payer": "string",
+        "payee": "string",
+        "payee_npi": "string",
+        "payment_method": "string",
+        "eft_trace_number": "string",
+        "payment_date": "date",
+        "check_eft_amount": "money",
+        "claims": [
+          {
+            "resident_name": "string",
+            "member_id": "string: last 4 only",
+            "claim_number": "string",
+            "service_from": "date",
+            "service_to": "date",
+            "days": "integer",
+            "billed": "money",
+            "allowed": "money",
+            "contractual_adj": "money",
+            "carc_code": "string",
+            "patient_liability": "money",
+            "pr_code": "string",
+            "paid": "money"
+          }
+        ],
+        "claim_count": "integer: leave null; it is computed from the claims list",
+        "total_billed": "money",
+        "total_allowed": "money",
+        "total_patient_liability": "money"
+      },
+      "rules": ["One entry per claim. The totals row is not a claim."]
+    },
+
+    {
+      "type": "resident_statement",
+      "label": "Resident billing statement",
+      "group": "business",
+      "description": "Care-community statement of rent, level of care and payments for one resident.",
+      "hints": "Resident account, unit, responsible party, level of care, amount due.",
+      "fields": {
+        "community": "string",
+        "resident_name": "string",
+        "resident_account": "string",
+        "unit": "string",
+        "responsible_party": "string",
+        "statement_date": "date",
+        "due_date": "date",
+        "previous_balance": "money",
+        "payments_credits": "money",
+        "new_charges": "money",
+        "amount_due": "money",
+        "charges": [{ "date": "date", "description": "string", "amount": "money" }],
+        "credits": [{ "date": "date", "description": "string", "amount": "money: positive" }]
+      }
+    },
+
+    {
+      "type": "pharmacy_invoice",
+      "label": "Pharmacy invoice",
+      "group": "business",
+      "description": "Institutional pharmacy invoice with per-resident prescription lines.",
+      "hints": "NDC, Rx number, resident copay, facility amount.",
+      "fields": {
+        "vendor": "string",
+        "invoice_number": "string",
+        "invoice_date": "date",
+        "billing_period": "string",
+        "facility": "string",
+        "facility_account": "string",
+        "line_items": [
+          {
+            "resident": "string",
+            "rx_number": "string",
+            "drug": "string",
+            "ndc": "string",
+            "quantity": "number",
+            "charge": "money",
+            "copay_billed_to_resident": "money",
+            "facility_amount": "money"
+          }
+        ],
+        "total_charges": "money",
+        "total_copays": "money",
+        "amount_due_from_facility": "money"
+      }
+    },
+
+    {
+      "type": "check",
+      "label": "Check",
+      "group": "business",
+      "description": "A personal or business check, scanned or photographed.",
+      "hints": "Pay to the order of, MICR line, memo, routing number.",
+      "fields": {
+        "payer": "string",
+        "payer_address": "string",
+        "check_number": "string",
+        "date": "date",
+        "payee": "string",
+        "amount_numeric": "money: the figure in the amount box",
+        "amount_written": "string: the amount written in words",
+        "memo": "string",
+        "bank": "string",
+        "micr_routing": "string",
+        "micr_account_masked": "string: last 4 only",
+        "signature_present": "boolean"
+      },
+      "rules": ["If the numeric and written amounts differ, report both and describe the mismatch in conflicts."]
+    }
+  ]
+}

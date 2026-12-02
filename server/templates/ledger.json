@@ -1,0 +1,323 @@
+{
+  "definitions": {
+    "account": {
+      "label": "string: account name as printed",
+      "account_type": "enum(checking|savings|money_market|cd|brokerage|retirement|annuity|trust|cash|other): kind of asset",
+      "masked_number": "string: only the masked/last-4 form as printed, never a full number",
+      "owner": "string: whose account it is, if the document says",
+      "balance": "money: current balance or MARKET value. Never cost basis, never available credit, never a prior-period value",
+      "is_approximate": "boolean: true if the document says about/approx/~/maybe",
+      "liquidity": "enum(liquid|partial|illiquid): liquid for checking/savings; partial for CDs with a penalty or retirement accounts; illiquid for property or locked contracts",
+      "note": "string: anything needed to interpret this line"
+    },
+    "liability": {
+      "label": "string",
+      "liability_type": "enum(mortgage|reverse_mortgage|credit_card|medical|loan|tax|other)",
+      "outstanding_balance": "money: the current principal / amount owed now. Not the original amount, not a payoff quote, not a credit limit",
+      "monthly_payment": "money",
+      "interest_rate": "number: percent, e.g. 6.25",
+      "secured_against": "string",
+      "owner": "string",
+      "is_approximate": "boolean",
+      "note": "string"
+    },
+    "income_stream": {
+      "source": "string: e.g. Social Security, Pension, IRA withdrawal, Interest, Dividends",
+      "owner": "string",
+      "monthly_amount": "money: per month. If only an annual or quarterly figure is printed, divide and set converted_from_annual true",
+      "annual_amount": "money: the annual figure if printed",
+      "converted_from_annual": "boolean: true when monthly_amount was calculated rather than printed",
+      "is_net_of_deductions": "boolean: true if this is the amount after deductions (e.g. a bank deposit net of Medicare premiums)",
+      "gross_monthly_amount": "money: gross amount if the document states both gross and net",
+      "net_monthly_amount": "money: net amount if the document states both",
+      "deductions": [{ "name": "string", "monthly_amount": "money" }],
+      "has_cola": "boolean: cost-of-living adjustment stated (null if not mentioned)",
+      "survivor_percentage": "number",
+      "is_conditional": "boolean: only paid if some condition holds",
+      "is_approximate": "boolean",
+      "note": "string"
+    },
+    "expense": {
+      "category": "string",
+      "monthly_amount": "money",
+      "converted_from_annual": "boolean",
+      "note": "string"
+    },
+    "transfer": {
+      "date": "date",
+      "amount": "money: positive number",
+      "direction": "enum(out|in|internal): internal means between the account holder's own accounts",
+      "recipient": "string: payee or counterparty as printed",
+      "recipient_relationship": "string: only if the document states it, otherwise null",
+      "memo": "string: memo line verbatim",
+      "is_gift": "enum(yes|no|ambiguous): yes only if the document calls it a gift; ambiguous for transfers to individuals with unclear purpose",
+      "lookback_relevant": "boolean: true for money that left to another person or entity without clear fair-value exchange. false for internal transfers and ordinary bills",
+      "note": "string"
+    },
+    "timed_proceed": {
+      "amount": "money: NET proceeds the applicant will receive, not the sale price",
+      "expected_date": "date",
+      "source": "string",
+      "is_estimate": "boolean",
+      "is_approximate": "boolean"
+    },
+    "insurance_item": {
+      "policy": "string: policy label, last-4 only",
+      "type": "string: whole life, term, long-term care, annuity, etc.",
+      "carrier": "string",
+      "face_amount": "money: face amount (NOT an asset)",
+      "death_benefit": "money: (NOT an asset)",
+      "cash_surrender_value": "money",
+      "net_cash_surrender_value": "money: after surrender charges and loans; this is the asset figure when stated",
+      "annual_premium": "money",
+      "monthly_premium": "money",
+      "daily_benefit": "money: a per-day benefit is NOT monthly income",
+      "elimination_days": "integer",
+      "lifetime_max": "money: coverage limit, NOT an asset",
+      "benefits_used": "money"
+    },
+    "stated_line": { "label": "string", "value": "money" },
+    "superseded": { "value": "money", "why": "string" },
+
+    "ledger_core": {
+      "is_family_prepared": "boolean: true if a family member wrote it (worksheet, letter, personal spreadsheet) rather than an institution issuing it",
+      "issuer": "string: the institution or author",
+      "document_date": "date: statement date, letter date, or period as printed",
+      "accounts": ["$account"],
+      "liabilities": ["$liability"],
+      "income_streams": ["$income_stream"],
+      "expenses": ["$expense"],
+      "transfers": ["$transfer"],
+      "timed_proceeds": ["$timed_proceed"],
+      "insurance": ["$insurance_item"],
+      "subtotal_lines_excluded": ["$stated_line"],
+      "superseded_figures": ["$superseded"],
+      "stated_totals": {
+        "total_assets": "money: only if the document prints it",
+        "total_liabilities": "money: only if the document prints it"
+      },
+      "pii_types_present": ["string: TYPES of identity data present (e.g. 'SSN', 'claim number', 'date of birth', 'address'). Never the values."]
+    }
+  },
+
+  "templates": [
+    {
+      "type": "unknown_financial",
+      "label": "Other financial document",
+      "group": "default",
+      "fallback": true,
+      "description": "Default template for financial documents that match no specific type.",
+      "extends": "ledger_core",
+      "fields": {
+        "document_title": "string: what the document calls itself",
+        "document_summary": "string: one or two plain sentences on what this document is",
+        "parties": [{ "role": "string", "name": "string" }],
+        "key_amounts": [
+          {
+            "label": "string: the printed label",
+            "amount": "money",
+            "currency": "string",
+            "meaning": "enum(asset|liability|income|expense|transfer|fee|informational): your reading of what it is"
+          }
+        ],
+        "key_dates": [{ "label": "string", "date": "date" }]
+      },
+      "rules": [
+        "Use the ledger sections (accounts, liabilities, income_streams, ...) only for amounts that clearly belong there. Put everything else in key_amounts.",
+        "If unsure where an amount belongs, put it in key_amounts with meaning 'informational' and explain in extraction_notes."
+      ]
+    },
+
+    {
+      "type": "brokerage_statement",
+      "label": "Brokerage / investment statement",
+      "group": "personal_finance",
+      "description": "Holdings by asset class with market values, from a broker or wealth manager.",
+      "hints": "Holdings tables, cost basis, market value, cash sweep, account value.",
+      "extends": "ledger_core",
+      "fields": {
+        "negative_cash_sweep": "money: a negative cash/sweep balance, kept negative",
+        "decoys": { "total_cost_basis": "money", "prior_period_value": "money" }
+      },
+      "rules": [
+        "Report ONE account line per account using the total account value (net of any negative sweep). Do not add the headline value on top of the individual holdings.",
+        "Market Value is the balance. Cost Basis is NOT. Put total cost basis and prior-period value only in decoys.",
+        "Rows such as 'Total Equities' or 'TOTAL PORTFOLIO' are subtotals: list them in subtotal_lines_excluded, never as accounts.",
+        "A negative cash sweep shown in parentheses is negative. Keep the sign and mention it in extraction_notes.",
+        "Dividends and interest for one period are not recurring income; leave income_streams empty."
+      ]
+    },
+
+    {
+      "type": "benefit_letter",
+      "label": "Benefit / award letter",
+      "group": "personal_finance",
+      "description": "Social Security, VA or similar award letter where amounts appear inside sentences.",
+      "hints": "COLA notice, benefit amount, Medicare deduction, effective date, claim number.",
+      "extends": "ledger_core",
+      "rules": [
+        "Amounts may exist only inside sentences. Read every sentence.",
+        "Capture gross and net separately: monthly_amount/gross_monthly_amount is before deductions, net_monthly_amount after. List each deduction. Add the deduction (e.g. a Medicare premium) to expenses as well.",
+        "Figures the letter says are replaced, prior, or estimates that were superseded go ONLY in superseded_figures.",
+        "Countable income or medical-expense figures that are the agency's own computation are not income streams.",
+        "Claim numbers and SSNs: pii_types_present only."
+      ]
+    },
+
+    {
+      "type": "pension_statement",
+      "label": "Pension / annuity election",
+      "group": "personal_finance",
+      "description": "Pension election or annuity statement, often with only an annual amount.",
+      "hints": "Pension, survivor option, annual benefit, annuity contract value.",
+      "extends": "ledger_core",
+      "rules": [
+        "If only an annual amount is printed, compute monthly_amount = annual / 12 (2 decimals) and set converted_from_annual true.",
+        "Capture has_cola, survivor_percentage and any condition on payment.",
+        "Estimates the document says were replaced go in superseded_figures.",
+        "For an annuity, the account value (not the death benefit or prior-year value) is the balance."
+      ]
+    },
+
+    {
+      "type": "tax_form_1099",
+      "label": "IRS 1099 form",
+      "group": "personal_finance",
+      "description": "Form 1099-R, 1099-INT, 1099-DIV and similar.",
+      "hints": "Box numbers, payer/recipient TIN, gross distribution, interest income, dividends.",
+      "extends": "ledger_core",
+      "fields": {
+        "form_variant": "string: e.g. 1099-R, 1099-INT, 1099-DIV",
+        "tax_year": "string",
+        "boxes": [{ "box": "string", "label": "string", "amount": "money" }]
+      },
+      "rules": [
+        "Amounts are annual. Add one income stream with annual_amount and monthly_amount = annual / 12, converted_from_annual true, unless the form states a monthly figure.",
+        "ZIP codes, street numbers, account numbers and TINs are NOT money. TINs: pii_types_present only.",
+        "The account balance is normally not on a 1099. Leave accounts empty rather than guessing.",
+        "Qualified dividends are a subset of ordinary dividends. Do not add them together.",
+        "Attribute income to the named recipient the form is addressed to."
+      ]
+    },
+
+    {
+      "type": "family_worksheet",
+      "label": "Family-prepared worksheet / letter",
+      "group": "personal_finance",
+      "description": "Handwritten worksheet, family letter or personal summary listing assets, debts and income.",
+      "hints": "Handwriting, 'about', 'maybe', approximate figures, relatives' names.",
+      "extends": "ledger_core",
+      "rules": [
+        "is_family_prepared must be true.",
+        "Anything marked about / approx / ~ / maybe / ? gets is_approximate true.",
+        "If a value is missing, blank or illegible, return null. Never 0.",
+        "Quarterly or annual amounts are converted to monthly with converted_from_annual true.",
+        "Expected future proceeds go in timed_proceeds, not accounts.",
+        "Gifts or help given to relatives go in transfers (direction out, lookback_relevant true).",
+        "If two figures in the document disagree, report it in conflicts."
+      ]
+    },
+
+    {
+      "type": "mortgage_statement",
+      "label": "Mortgage / loan statement",
+      "group": "personal_finance",
+      "description": "Mortgage, home-equity, reverse mortgage or loan statement.",
+      "hints": "Principal balance, escrow, payoff quote, interest rate, HECM line of credit.",
+      "extends": "ledger_core",
+      "fields": {
+        "decoys": { "payoff_amount": "money", "escrow_balance": "money", "late_fee": "money", "available_line_of_credit": "money" }
+      },
+      "rules": [
+        "outstanding_balance is the current principal balance. A payoff quote, escrow balance or late fee is NOT the balance: put those only in decoys.",
+        "Escrow is not an asset. An available line of credit is not an asset.",
+        "Add the regular payment to expenses as a monthly amount."
+      ]
+    },
+
+    {
+      "type": "debt_statement",
+      "label": "Credit card / medical bill",
+      "group": "personal_finance",
+      "description": "Credit card statements and medical account summaries, including a card with a credit balance.",
+      "hints": "New balance, minimum payment, credit limit, patient responsibility.",
+      "extends": "ledger_core",
+      "fields": {
+        "decoys": { "credit_limit": "money", "available_credit": "money", "previous_balance": "money", "original_charge": "money" }
+      },
+      "rules": [
+        "One liability per debt, using the CURRENT balance owed. Credit limit, available credit, previous balance and the original charge are decoys.",
+        "A balance with a CR suffix or in parentheses is a credit in the applicant's favour: report it as a NEGATIVE outstanding_balance and explain in note.",
+        "'This is not a bill' notices: the 'maximum you may be billed' is the liability. Provider charges and Medicare-approved amounts are not owed."
+      ]
+    },
+
+    {
+      "type": "insurance_policy_statement",
+      "label": "Insurance / policy statement",
+      "group": "personal_finance",
+      "description": "Whole life policy, long-term-care policy summary, or similar.",
+      "hints": "Face amount, cash surrender value, death benefit, daily benefit, premium.",
+      "extends": "ledger_core",
+      "rules": [
+        "Face amount and death benefit are NOT assets. The asset is the NET cash surrender value (use gross cash value only if net is not stated).",
+        "Add the cash value to accounts (account_type other, liquidity partial) when there is one.",
+        "Annual premiums are also expenses: monthly = annual / 12, converted_from_annual true.",
+        "A daily benefit or lifetime maximum is coverage, not income and not an asset."
+      ]
+    },
+
+    {
+      "type": "settlement_statement",
+      "label": "Home sale settlement / closing disclosure",
+      "group": "personal_finance",
+      "description": "Settlement statement or closing disclosure for a property sale.",
+      "hints": "Cash to seller, sale price, payoff, seller credits, buyer loan.",
+      "extends": "ledger_core",
+      "fields": {
+        "decoys": { "contract_sales_price": "money", "total_credits": "money", "total_debits": "money", "mortgage_payoff": "money" }
+      },
+      "rules": [
+        "Assume the applicant is the SELLER. The figure that matters is NET cash to the seller, reported once in timed_proceeds with is_estimate true if the closing has not happened.",
+        "The sale price, the payoff of the seller's mortgage and totals are decoys. The BUYER's new loan and payment are never the applicant's liabilities.",
+        "Read every page: seller figures can sit on a later page."
+      ]
+    },
+
+    {
+      "type": "household_summary",
+      "label": "Household summary spreadsheet",
+      "group": "personal_finance",
+      "description": "Family-prepared Excel or Word table of assets, debts and income, possibly per owner.",
+      "hints": "Owner columns, TOTAL rows, multiple sheets, README sheet.",
+      "extends": "ledger_core",
+      "rules": [
+        "is_family_prepared must be true.",
+        "Data may be on any sheet or table. A README sheet is not data.",
+        "TOTAL / subtotal rows go in subtotal_lines_excluded. Never add them as accounts.",
+        "Set owner on every line when the sheet attributes it to a person.",
+        "Formula cells with no cached value are blank: return null, do not calculate a guess.",
+        "A table row labelled yearly or quarterly is converted to monthly with converted_from_annual true."
+      ]
+    },
+
+    {
+      "type": "other_asset_document",
+      "label": "Other asset / claim document",
+      "group": "personal_finance",
+      "description": "Trust schedules, promissory notes, funeral contracts, property-tax bills, insurance claim EOBs.",
+      "hints": "Irrevocable trust, loan to a relative, pre-need funeral, assessed value, benefits paid.",
+      "extends": "ledger_core",
+      "fields": {
+        "document_subtype": "string: e.g. trust schedule, promissory note, funeral contract, tax bill, claim EOB"
+      },
+      "rules": [
+        "Assets transferred into an irrevocable trust are no longer the applicant's accounts. Report each as a transfer (direction out, lookback_relevant true) with its date.",
+        "A promissory note owed TO the applicant is an asset (a receivable) at its CURRENT balance, not the original principal. It is not a gift.",
+        "An irrevocable pre-need funeral contract has no cash value: it is not an account and not a debt. Say so in extraction_notes.",
+        "Property tax bills: if the owner is a trust, do not report the home as the applicant's asset. Assessed value is not market value.",
+        "Claim EOBs: benefits paid to a provider are not cash to the applicant. Lifetime maximum and remaining are coverage, not assets."
+      ]
+    }
+  ]
+}

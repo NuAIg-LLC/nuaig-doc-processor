@@ -1,18 +1,4 @@
-# Secrets - never commit
 .env
-.env*.local
+node_modules
 
-# Dependencies
-node_modules/
-
-# Next.js
-/.next/
-/out/
-next-env.d.ts
-
-# Vercel
-.vercel
-
-# Misc
-*.tsbuildinfo
-.DS_Store
+*.log
