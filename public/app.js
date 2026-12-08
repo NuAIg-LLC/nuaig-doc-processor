@@ -667,6 +667,8 @@ async function boot() {
     service.className = `pill ${ready ? "good" : "bad"}`;
     service.textContent = ready ? "Services connected" : "Keys missing in .env";
     $("#limits").textContent = `PDF, Word, Excel, PowerPoint, HTML or images · up to ${state.status.limits.maxMbPerFile} MB and ${state.status.limits.maxPagesPerFile} pages each`;
+    // A deployed copy has no sample files: hide the empty list.
+    $("#sample").closest(".upload-foot").hidden = !state.status.samples.length;
     $("#sample").append(...state.status.samples.map((s, i) => h("option", { value: String(i) }, s.name)));
   } catch {
     service.className = "pill bad";

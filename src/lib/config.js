@@ -13,7 +13,8 @@ const config = {
   apiKey: process.env.API_KEY || "",
   maxFiles: Math.floor(num("MAX_FILES", 10)),
   host: process.env.HOST || "127.0.0.1", // local only unless deliberately widened
-  maxBytes: Math.round(num("MAX_UPLOAD_MB", 25) * 1024 * 1024),
+  // Vercel refuses request bodies over 4.5 MB, so the limit is 4 MB there.
+  maxBytes: Math.round(Math.min(num("MAX_UPLOAD_MB", 25), process.env.VERCEL ? 4 : Infinity) * 1024 * 1024),
   maxPages: Math.floor(num("MAX_PAGES", 100)), // cost and latency guard
 
   azure: {

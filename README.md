@@ -1,7 +1,7 @@
 # Nuaig Doc Processor v4
 
 One page, top to bottom: **upload → review each document → qualification fields → approve or reject**.
-Needs Node.js 20 or newer, an Azure Document Intelligence resource and an OpenAI API key.
+Needs Node.js 24, an Azure Document Intelligence resource and an OpenAI API key.
 Runs on **http://localhost:5003**.
 
 ```
@@ -10,6 +10,15 @@ copy .env.example .env    # then add your keys
 npm start
 npm test                  # no network or keys needed
 ```
+
+## Deploying on Vercel
+
+`vercel.json` and `api/index.js` are all it needs. In the Vercel project set `AZURE_DI_ENDPOINT`,
+`AZURE_DI_KEY` and `OPENAI_API_KEY` under Environment Variables, and leave Root Directory empty.
+
+- Files are limited to **4 MB** each there (Vercel refuses larger requests).
+- The app has **no login**: turn on Vercel Deployment Protection, or anyone with the link can
+  upload files and spend your Azure and OpenAI credit.
 
 ## Approval rules
 
