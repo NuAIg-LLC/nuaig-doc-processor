@@ -592,20 +592,6 @@ function renderQualification() {
           ...keys.map(fieldRow))))));
 }
 
-function download() {
-  const payload = {
-    assessmentDecision: { status: state.final.status, decidedAt: state.final.at, note: state.note || null },
-    reviewerDecisions: state.decisions,
-    ...state.current,
-  };
-  const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
-  const a = h("a", { href: url, download: `assessment_${state.final.status}_${state.current.asOfDate}.json` });
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 function finalise(status) {
   state.final = { status, at: new Date().toISOString() };
   render();
@@ -666,9 +652,8 @@ function renderDecision() {
     return root.replaceChildren(h("div", { class: `card final ${ok ? "good" : "bad"}` },
       h("div", {},
         h("h2", {}, ok ? "Assessment approved" : "Assessment rejected"),
-        h("p", {}, ok ? "Download the approved figures to use them in the financial assessment." : "These figures will not be used for the financial assessment.")),
+        h("p", {}, ok ? "These figures can be used for the financial assessment." : "These figures will not be used for the financial assessment.")),
       h("span", { class: "grow" }),
-      h("button", { class: "btn primary", type: "button", onclick: download }, "Download result"),
       h("button", { class: "btn", type: "button", onclick: () => { state.final = null; render(); } }, "Undo")));
   }
 

@@ -34,7 +34,7 @@ npm test                  # no network or keys needed
 ## Correcting figures
 
 The values under **Figures** can be edited. Totals recalculate at once, the value the AI read is kept
-and shown with **Undo**, and the downloaded result records the change. Editing does not make a
+and shown with **Undo**. Editing does not make a
 document count: it still has to pass or be approved. Re-analyzing a document discards its edits.
 
 ## Categories
@@ -49,7 +49,7 @@ Leave the box empty to return to the standard rule.
 Power of attorney is a supporting document: it supplies no figures. Trust assets need approval.
 
 - Any later change (file, decision, entry) withdraws the final decision.
-- "Download result" gives the JSON, with `assessmentDecision`. Nothing is sent to another system.
+- The decision is shown on screen only. It is not saved or sent to another system.
 
 ## Limits
 
