@@ -31,6 +31,12 @@ npm test                  # no network or keys needed
 - **Rules and settings** are shown with the final decision. Defaults: today, gross income, 90-day
   statements, 60-month look-back. **Re-analyze** applies changes without reading files again.
 
+## Correcting figures
+
+The values under **Figures** can be edited. Totals recalculate at once, the value the AI read is kept
+and shown with **Undo**, and the downloaded result records the change. Editing does not make a
+document count: it still has to pass or be approved. Re-analyzing a document discards its edits.
+
 ## Categories
 
 The AI gives each document one of 13 categories (`src/lib/categories.js`). If that disagrees with

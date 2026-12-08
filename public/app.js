@@ -314,19 +314,93 @@ function remember(key) {
   return { open: state.open.has(key), ontoggle: (e) => (e.target.open ? state.open.add(key) : state.open.delete(key)) };
 }
 
-/** What this document says about each qualification field. */
+/** What this document says about each qualification field, each value listed once. */
 function figuresOf(docId) {
   const out = [];
+  const seen = new Set();
   for (const [key, f] of Object.entries(state.base.qualification.fields)) {
-    const seen = new Set();
     for (const s of f.sources) {
-      const id = `${s.amount}|${s.counted}|${s.note}`;
-      if (s.documentId !== docId || seen.has(id)) continue;
-      seen.add(id);
+      if (s.documentId !== docId || seen.has(s.ref)) continue;
+      seen.add(s.ref);
       out.push({ key, label: f.label, ...s });
     }
   }
   return out;
+}
+
+/** Keep (or, with null, remove) a reviewer's correction and recalculate. */
+function setFigure(d, ref, value) {
+  const [fileId, index] = d.id.split("#");
+  const doc = state.files.find((f) => f.id === fileId)?.result.documents.find((x) => x.index === Number(index));
+  if (!doc) return;
+  const edits = { ...doc.figureEdits };
+  if (value === null) delete edits[ref];
+  else edits[ref] = value;
+  doc.figureEdits = Object.keys(edits).length ? edits : undefined;
+  caseChanged();
+  evaluate();
+}
+
+const STATUS_OPTIONS = [["none", "None"], ["pending", "Pending"], ["enrolled", "Enrolled"], ["spend_down", "Spend down"], ["denied", "Denied"]];
+
+/** One line of the working. Used by "View working" and by each document's figures. */
+function workingLine(key, s) {
+  return `${s.counted ? "Counted" : "Not counted"}: ${shown(key, s.amount)} · ${s.note || ""} (${s.filename})${s.edited ? " · edited by reviewer" : ""}`;
+}
+
+/** The working for one figure as it stands now, with the notes that apply to it. */
+function workingFor(d, f) {
+  const field = state.current.qualification.fields[f.key];
+  const lines = state.current.qualification.fields[f.key].sources.filter((s) => s.documentId === d.id && s.ref === f.ref);
+  if (state.decisions[d.id] === "reject" || !lines.length) {
+    const note = state.decisions[d.id] === "reject" ? "You rejected this document" : "Not used";
+    return { counted: false, line: workingLine(f.key, { ...f, counted: false, note }), notes: [] };
+  }
+  const now = lines.find((s) => s.counted) || lines[0];
+  // A note that names another source belongs to that source, not to this one.
+  const name = (s) => (s.note || "").split(": ")[0];
+  const others = field.sources.map(name).filter((n) => n && n !== name(now));
+  const notes = field.notes.filter((n) => (name(now) && n.includes(name(now))) || !others.some((o) => n.includes(o)));
+  // "waiting" alone does not say why, so add the document's own reason.
+  if (!now.counted && /waiting/.test(now.note || "") && d.reasons[0]) notes.unshift(d.reasons[0]);
+  return { counted: now.counted, line: workingLine(f.key, now), notes };
+}
+
+/** One editable value: what is shown is what the totals use. */
+function figureRow(d, f) {
+  const kind = f.ref.split(".")[0];
+  const attrs = { "aria-label": `${f.label}: ${f.note || ""}`, "data-key": `figure:${d.id}:${f.ref}` };
+  // Loans are listed as negative in the working; the box holds the amount owed.
+  const now = typeof f.amount === "number" ? Math.abs(f.amount) : f.amount;
+  const was = typeof f.originalAmount === "number" ? Math.abs(f.originalAmount) : f.originalAmount;
+  let input;
+  if (kind === "medicaid") {
+    input = h("select", { ...attrs, onchange: (e) => setFigure(d, f.ref, e.target.value) },
+      ...STATUS_OPTIONS.map(([v, t]) => h("option", { value: v, selected: now === v }, t)));
+  } else {
+    const text = typeof now !== "number" ? "" : kind === "stay" ? String(now) : now.toFixed(2);
+    input = h("input", { ...attrs, inputmode: "decimal", value: text, placeholder: "Not read", onchange: (e) => {
+      const raw = e.target.value.replace(/[$,\s]/g, "");
+      if (raw === "") return setFigure(d, f.ref, null); // empty goes back to what was read
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < 0 || (kind === "stay" && (!Number.isInteger(n) || n === 0))) {
+        e.target.value = text;
+        return problem("Enter a number that is zero or more.");
+      }
+      problem(null);
+      setFigure(d, f.ref, n);
+    } });
+  }
+  const working = workingFor(d, f);
+  return h("tr", { class: working.counted ? "" : "off" },
+    h("td", {}, f.label),
+    h("td", { class: "num" }, kind === "stay" || kind === "medicaid" ? null : "$ ", input),
+    h("td", { class: "why" },
+      h("p", { class: working.counted ? "line counted" : "line" }, working.line),
+      ...working.notes.map((n) => h("p", { class: "note" }, n)),
+      f.edited ? h("div", { class: "edited" },
+        `Edited · was ${was === null ? "blank" : shown(f.key, was)} `,
+        h("button", { class: "link", type: "button", onclick: () => setFigure(d, f.ref, null) }, "Undo")) : null));
 }
 
 function tabState(d) {
@@ -426,8 +500,7 @@ function documentPanel(d) {
       row("Used for", categories.length ? h("span", { class: "checks" }, ...categories.map((c) => h("span", { class: "tag" }, c))) : "None"),
       row("Summary", h("p", {}, d.summary)),
       row("Figures", figures.length
-        ? h("table", {}, h("tbody", {}, ...figures.map((f) => h("tr", { class: f.counted ? "" : "off" },
-            h("td", {}, f.label), h("td", { class: "num" }, shown(f.key, f.amount)), h("td", {}, f.note || "")))))
+        ? h("table", { class: "figures" }, h("tbody", {}, ...figures.map((f) => figureRow(d, f))))
         : h("span", { class: "muted" }, "No qualification figures.")),
       ageRow(d)),
     d.reasons.length && d.decision !== "accepted" ? h("ul", { class: "reasons" }, ...d.reasons.map((r) => h("li", {}, r))) : null,
@@ -492,7 +565,7 @@ function fieldRow(key) {
       (f.sources.length || f.notes.length) ? h("details", remember(`why:${key}`),
         h("summary", {}, "View working"),
         h("ul", {},
-          ...f.sources.map((s) => h("li", { class: s.counted ? "" : "off" }, `${s.counted ? "Counted" : "Not counted"}: ${shown(key, s.amount)} · ${s.note || ""} (${s.filename})`)),
+          ...f.sources.map((s) => h("li", { class: s.counted ? "" : "off" }, workingLine(key, s))),
           ...f.notes.map((n) => h("li", {}, n)))) : null),
     h("td", { class: "entry" }, manualInput(key, f.label)));
 }

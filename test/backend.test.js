@@ -143,6 +143,22 @@ test("a reviewer's age limit replaces the standard rule for that document", asyn
   assert.strictEqual(strict.documents[0].customAgeLimitDays, 10);
 });
 
+test("a reviewer's correction changes the total and keeps what was read", async () => {
+  pensionScenario();
+  const r = await processDocuments([{ name: "a.pdf", buffer: PDF }], { asOfDate: "2026-12-04", includeAnalyses: true });
+  const [source] = r.qualification.fields.monthlyIncome.sources;
+  assert.strictEqual(source.ref, "income.0");
+  const doc = r.analyses[0].result.documents[0];
+  doc.figureEdits = { "income.0": 1500 };
+  const out = evaluateDocuments(r.analyses, { asOfDate: "2026-12-04" });
+  assert.strictEqual(out.qualification.fields.monthlyIncome.value, 1500);
+  assert.strictEqual(out.qualification.formValues.monthlyIncomeCents, 150000);
+  const [after] = out.qualification.fields.monthlyIncome.sources;
+  assert.deepStrictEqual([after.edited, after.originalAmount], [true, 1388.15]);
+  doc.figureEdits = { "income.0": -5 }; // invalid corrections are ignored
+  assert.strictEqual(evaluateDocuments(r.analyses, { asOfDate: "2026-12-04" }).qualification.fields.monthlyIncome.value, 1388.15);
+});
+
 test("age rule table covers every validated type once", () => {
   const rules = require("../src/lib/doccheck").ageRules();
   assert.deepStrictEqual(rules.map((r) => r.types.length), [4, 10, 2, 2, 2, 1]);

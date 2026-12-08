@@ -102,6 +102,7 @@ function buildOutput(analyses, evaluation) {
       categoryLabel: category.label,
       categorySetByReviewer: Boolean(doc.reviewerCategory),
       customAgeLimitDays: doc.maxAgeDays || null,
+      figureEdits: doc.figureEdits || null, // values a reviewer corrected
       documentType: doc.document_type || null,
       documentLabel: doc.label || d.label || null,
       confidence: doc.gate?.confidence ?? null,
@@ -123,7 +124,7 @@ function buildOutput(analyses, evaluation) {
       value: f.value,
       status: f.status,
       notes: f.notes,
-      sources: f.sources.map((s) => ({ documentId: s.docId, filename: s.filename, amount: s.amount, counted: s.counted, note: s.note })),
+      sources: f.sources.map((s) => ({ documentId: s.docId, filename: s.filename, amount: s.amount, counted: s.counted, note: s.note, ref: s.ref, edited: s.edited, originalAmount: s.original })),
     }]),
   );
 

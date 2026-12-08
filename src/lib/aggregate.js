@@ -15,6 +15,7 @@ const { checkDocument, nameTokens } = require("./doccheck");
 const { collect, INCOME_RANK } = require("./evidence");
 const { parseDate, iso, daysBetween, monthsBetween, monthsAgo, monthKeys } = require("./dates");
 const templates = require("./templates");
+const { applyEdits } = require("./figures");
 
 const cents = (n) => Math.round(n * 100);
 const total = (items, pick) => items.reduce((s, i) => s + cents(pick(i)), 0) / 100;
@@ -28,7 +29,7 @@ function result(key, value, status, { sources = [], notes = [] } = {}) {
 }
 
 function source(item, amount, counted, note) {
-  return { docId: item.doc.id, filename: item.doc.filename, label: item.doc.label, date: item.doc.check.date, amount, counted, note: note || null };
+  return { docId: item.doc.id, filename: item.doc.filename, label: item.doc.label, date: item.doc.check.date, amount, counted, note: note || null, ref: item.ref, edited: Boolean(item.edited), original: item.original ?? null };
 }
 
 /**
@@ -513,7 +514,7 @@ function evaluateCase(input = {}) {
     for (const d of parts) {
       const id = `${file.id}#${d.index ?? 0}`;
       const check = checkDocument(d, asOf, settings, reviews[id]);
-      const evidence = collect(d.document_type, d.status === "ok" ? d.data || {} : {});
+      const evidence = applyEdits(collect(d.document_type, d.status === "ok" ? d.data || {} : {}), d.figureEdits || {});
       const feeds = templates.get(d.document_type)?.feeds || [];
       docs.push({ id, filename: r.filename || file.id, label: d.label || d.document_type, type: d.document_type, pages: d.pages || [], feeds, check, evidence, canApprove: d.status === "ok" });
     }

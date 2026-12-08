@@ -129,6 +129,16 @@ table.fields input, table.fields select { width: 100%; }
 .age-edit { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-top: 6px; }
 .age-edit label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
 .age-edit input { width: 120px; }
+table.figures td { vertical-align: top; padding-top: 8px; padding-bottom: 8px; }
+table.figures td.why { width: 62%; }
+table.figures td.why p { font-size: 12.5px; overflow-wrap: anywhere; }
+table.figures td.why p.line { color: var(--muted); }
+table.figures td.why p.line.counted { color: var(--good); font-weight: 600; }
+table.figures td.why p.note { margin-top: 3px; color: var(--warn); }
+table.figures tr + tr td { border-top: 1px solid var(--line); }
+table.figures input { width: 140px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.edited { font-size: 12px; color: var(--info); font-weight: 600; }
+button.link { border: 0; background: none; padding: 0; cursor: pointer; text-decoration: underline; color: var(--brand); font-size: 12px; }
 select.category { max-width: 100%; font-weight: 600; }
 .rules { margin: 14px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
 .rules h3 { font-size: 14px; }
