@@ -102,6 +102,7 @@
 
     {
       "type": "bank_statement",
+      "feeds": ["monthlyIncome", "liquidAssets", "recentTransfers", "monthsSinceLargestTransfer"],
       "label": "Bank / credit union statement",
       "group": "business",
       "description": "Checking, savings or combined deposit statement for a business or an individual, including multi-page and Spanish-language statements.",
@@ -387,6 +388,7 @@
 
     {
       "type": "check",
+      "feeds": ["recentTransfers", "monthsSinceLargestTransfer"],
       "label": "Check",
       "group": "business",
       "description": "A personal or business check, scanned or photographed.",

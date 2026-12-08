@@ -9,7 +9,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const path = require("path");
 
-const lib = (n) => require.resolve(path.join(__dirname, "..", "lib", n));
+const lib = (n) => require.resolve(path.join(__dirname, "..", "src", "lib", n));
 
 let scenario = null;
 const calls = { classify: 0, extract: [] };
@@ -46,10 +46,13 @@ require.cache[lib("llm.js")] = {
   },
 };
 
-const config = require("../lib/config");
+const config = require("../src/lib/config");
 config.llmReady = true;
 config.azureReady = true;
-const pipeline = require("../lib/pipeline");
+const pipeline = require("../src/lib/pipeline");
+// These tests exercise extraction mechanics with vendor paperwork, so mark it relevant here.
+const templates = require("../src/lib/templates");
+for (const type of ["invoice", "purchase_order"]) templates.get(type).feeds = ["liquidAssets"];
 
 // a minimal valid PDF so the file checks pass
 const PDF = Buffer.from("%PDF-1.7\n1 0 obj<</Type/Catalog>>endobj\nstartxref\n9\n%%EOF\n");

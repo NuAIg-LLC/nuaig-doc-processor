@@ -103,6 +103,7 @@
   "templates": [
     {
       "type": "unknown_financial",
+      "feeds": ["monthlyIncome", "liquidAssets", "monthlyLtcBenefit", "ltcMonthsRemaining", "homeEquity", "responsibleParty", "recentTransfers", "monthsSinceLargestTransfer"],
       "label": "Other financial document",
       "group": "default",
       "fallback": true,
@@ -130,6 +131,7 @@
 
     {
       "type": "brokerage_statement",
+      "feeds": ["liquidAssets"],
       "label": "Brokerage / investment statement",
       "group": "personal_finance",
       "description": "Holdings by asset class with market values, from a broker or wealth manager.",
@@ -150,6 +152,7 @@
 
     {
       "type": "benefit_letter",
+      "feeds": ["monthlyIncome"],
       "label": "Benefit / award letter",
       "group": "personal_finance",
       "description": "Social Security, VA or similar award letter where amounts appear inside sentences.",
@@ -166,6 +169,7 @@
 
     {
       "type": "pension_statement",
+      "feeds": ["monthlyIncome", "liquidAssets"],
       "label": "Pension / annuity election",
       "group": "personal_finance",
       "description": "Pension election or annuity statement, often with only an annual amount.",
@@ -181,6 +185,7 @@
 
     {
       "type": "tax_form_1099",
+      "feeds": ["monthlyIncome"],
       "label": "IRS 1099 form",
       "group": "personal_finance",
       "description": "Form 1099-R, 1099-INT, 1099-DIV and similar.",
@@ -202,6 +207,7 @@
 
     {
       "type": "family_worksheet",
+      "feeds": ["monthlyIncome", "liquidAssets", "homeEquity", "recentTransfers", "monthsSinceLargestTransfer"],
       "label": "Family-prepared worksheet / letter",
       "group": "personal_finance",
       "description": "Handwritten worksheet, family letter or personal summary listing assets, debts and income.",
@@ -220,6 +226,7 @@
 
     {
       "type": "mortgage_statement",
+      "feeds": ["homeEquity"],
       "label": "Mortgage / loan statement",
       "group": "personal_finance",
       "description": "Mortgage, home-equity, reverse mortgage or loan statement.",
@@ -254,6 +261,7 @@
 
     {
       "type": "insurance_policy_statement",
+      "feeds": ["monthlyLtcBenefit", "ltcMonthsRemaining", "liquidAssets"],
       "label": "Insurance / policy statement",
       "group": "personal_finance",
       "description": "Whole life policy, long-term-care policy summary, or similar.",
@@ -269,6 +277,7 @@
 
     {
       "type": "settlement_statement",
+      "feeds": ["homeEquity"],
       "label": "Home sale settlement / closing disclosure",
       "group": "personal_finance",
       "description": "Settlement statement or closing disclosure for a property sale.",
@@ -286,6 +295,7 @@
 
     {
       "type": "household_summary",
+      "feeds": ["monthlyIncome", "liquidAssets", "homeEquity", "recentTransfers", "monthsSinceLargestTransfer"],
       "label": "Household summary spreadsheet",
       "group": "personal_finance",
       "description": "Family-prepared Excel or Word table of assets, debts and income, possibly per owner.",
@@ -303,6 +313,7 @@
 
     {
       "type": "other_asset_document",
+      "feeds": ["monthlyLtcBenefit", "ltcMonthsRemaining", "liquidAssets", "recentTransfers", "monthsSinceLargestTransfer"],
       "label": "Other asset / claim document",
       "group": "personal_finance",
       "description": "Trust schedules, promissory notes, funeral contracts, property-tax bills, insurance claim EOBs.",

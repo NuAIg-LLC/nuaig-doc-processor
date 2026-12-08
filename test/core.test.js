@@ -5,13 +5,15 @@ const assert = require("node:assert");
 const fs = require("fs");
 const path = require("path");
 
-const { checkFile } = require("../lib/filecheck");
-const { validate, indexNumbers } = require("../lib/validate");
-const { decide, hasMoneySignals } = require("../lib/classify");
-const templates = require("../lib/templates");
+const { checkFile } = require("../src/lib/filecheck");
+const { validate, indexNumbers } = require("../src/lib/validate");
+const { decide, hasMoneySignals } = require("../src/lib/classify");
+const templates = require("../src/lib/templates");
+// The gate-mechanics tests below use vendor paperwork; relevance has its own test.
+for (const type of ["invoice", "w9"]) templates.get(type).feeds = ["liquidAssets"];
 
 const MAX = 4.5 * 1024 * 1024;
-const FIX = path.join(__dirname, "..", "..", "..", "Test Docs", "test_docs");
+const FIX = path.join(__dirname, "..", "..", "Test Docs", "test_docs");
 const fixture = (n) => path.join(FIX, n);
 const haveFixtures = fs.existsSync(fixture("20_NEG_not_a_document.txt"));
 

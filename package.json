@@ -1,12 +1,11 @@
 {
-  "name": "nuaig-doc-processor-v2",
+  "name": "nuaig-doc-processor-v4",
   "version": "1.0.0",
-  "description": "Azure OCR -> classification gate -> dynamic template extraction -> validation",
-  "main": "server/index.js",
+  "description": "Upload documents, review each one, approve the qualification fields",
+  "main": "src/web.js",
   "scripts": {
-    "start": "node server/index.js",
-    "dev": "node --watch server/index.js",
-    "test": "node --test \"server/test/*.test.js\""
+    "start": "node src/web.js",
+    "test": "node --test \"test/*.test.js\""
   },
   "engines": {
     "node": ">=20"

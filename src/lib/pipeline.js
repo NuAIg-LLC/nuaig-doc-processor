@@ -35,6 +35,7 @@ function overallStatus(docs) {
   if (docs.some((d) => d.status === "ok")) return "ok";
   if (docs.some((d) => d.status === "needs_review")) return "needs_review";
   if (docs.every((d) => d.status === "not_financial")) return "not_financial";
+  if (docs.every((d) => d.status === "not_financial" || d.status === "not_relevant")) return "not_relevant";
   if (docs.every((d) => d.status === "unreadable")) return "unreadable";
   return "needs_review";
 }
@@ -43,7 +44,8 @@ function refusal(status, code, message, extra = {}) {
   return { status, code, message, documents: [], ...extra };
 }
 
-async function process_(filename, buf, onStage = () => {}) {
+/** `only` = { pages, type }: re-read just that document as the type a reviewer chose. */
+async function process_(filename, buf, onStage = () => {}, { only } = {}) {
   const t0 = clock();
   const timings = {};
 
@@ -121,7 +123,10 @@ async function process_(filename, buf, onStage = () => {}) {
   const tCls = clock();
   let segments;
   try {
-    segments = await classify(pages);
+    segments = only
+      ? [{ pages: pages.map((p) => p.page).filter((n) => only.pages.includes(n)), document_type: only.type, is_financial: true, confidence: 1, reason: "Category chosen by a reviewer.", evidence: [] }]
+      : await classify(pages);
+    if (only && !segments[0].pages.length) throw Object.assign(new Error("Those pages could not be read."), { code: "pages_not_found" });
   } catch (e) {
     return { ...base, ...refusal("error", e.code || "classify_failed", e.message), timings };
   }
@@ -138,6 +143,8 @@ async function process_(filename, buf, onStage = () => {}) {
         reason: seg.reason,
         evidence: seg.evidence,
         classified_as: seg.document_type,
+        category: seg.category || null,
+        summary: seg.summary || null,
       };
       const decision = decide(seg, text);
 
@@ -148,7 +155,7 @@ async function process_(filename, buf, onStage = () => {}) {
           pages: seg.pages,
           status,
           document_type: seg.document_type,
-          label: status === "not_financial" ? "Not a financial document" : status === "unreadable" ? "Unreadable" : "Needs review",
+          label: status === "not_relevant" ? templates.get(seg.document_type).label : status === "not_financial" ? "Not a financial document" : status === "unreadable" ? "Unreadable" : "Needs review",
           gate,
           message: decision.message,
           // Exactly what the ground truth asks for: nothing lands in any key.

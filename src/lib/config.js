@@ -3,16 +3,18 @@
 const path = require("path");
 require("dotenv").config({ path: path.join(__dirname, "..", "..", ".env") });
 
-const root = path.join(__dirname, "..", "..");
-
 function num(name, fallback) {
   const v = Number(process.env[name]);
   return Number.isFinite(v) && v > 0 ? v : fallback;
 }
 
 const config = {
-  port: num("PORT", 5000),
-  maxBytes: Math.round(num("MAX_UPLOAD_MB", 4.5) * 1024 * 1024),
+  port: num("PORT", 5003),
+  apiKey: process.env.API_KEY || "",
+  maxFiles: Math.floor(num("MAX_FILES", 10)),
+  host: process.env.HOST || "127.0.0.1", // local only unless deliberately widened
+  maxBytes: Math.round(num("MAX_UPLOAD_MB", 25) * 1024 * 1024),
+  maxPages: Math.floor(num("MAX_PAGES", 100)), // cost and latency guard
 
   azure: {
     endpoint: (process.env.AZURE_DI_ENDPOINT || "").replace(/\/+$/, ""),
@@ -38,11 +40,7 @@ const config = {
     maxPromptChars: num("MAX_PROMPT_CHARS", 350000),
   },
 
-  templatesDir: path.join(root, "server", "templates"),
-  fixtureDirs: [
-    { id: "round1", label: "Round 1 · general", dir: process.env.FIXTURES_ROUND1 || path.join(root, "..", "Test Docs", "test_docs") },
-    { id: "round2", label: "Round 2 · ledger", dir: process.env.FIXTURES_ROUND2 || path.join(root, "..", "Test Docs", "test_docs_round2") },
-  ],
+  templatesDir: path.join(__dirname, "..", "templates"),
 };
 
 config.azureReady = Boolean(config.azure.endpoint && config.azure.key);

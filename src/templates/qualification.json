@@ -1,0 +1,207 @@
+{
+  "templates": [
+    {
+      "type": "pay_stub",
+      "label": "Salary slip / pay stub",
+      "group": "qualification",
+      "feeds": [
+        "monthlyIncome"
+      ],
+      "description": "Employer pay stub, salary slip or earnings statement for one pay period.",
+      "hints": "Pay period, gross pay, net pay, pay date, employer, year to date.",
+      "fields": {
+        "employer": "string",
+        "employee_name": "string",
+        "pay_date": "string: YYYY-MM-DD",
+        "pay_frequency": "enum(weekly|biweekly|semimonthly|monthly|annual): only if stated or clear from the pay period dates",
+        "gross_pay": "money: gross pay for THIS period, never year-to-date",
+        "net_pay": "money: net (take-home) pay for THIS period, never year-to-date"
+      },
+      "rules": [
+        "Year-to-date figures are not period pay. Never use them.",
+        "Do not convert to a monthly amount. Report the period figures and the frequency."
+      ]
+    },
+    {
+      "type": "ltc_benefit_statement",
+      "label": "Long-term-care benefit statement",
+      "group": "qualification",
+      "feeds": [
+        "monthlyLtcBenefit",
+        "ltcMonthsRemaining"
+      ],
+      "description": "Long-term-care insurance claim approval, benefit payment statement, claim EOB or LTC policy schedule.",
+      "hints": "Long-term care, daily benefit, monthly benefit, benefit period, lifetime maximum, benefits used, elimination period.",
+      "fields": {
+        "carrier": "string",
+        "insured_name": "string",
+        "benefit_status": "enum(paying|approved|policy_only|exhausted): paying if benefits are being paid, policy_only if this only describes coverage",
+        "monthly_benefit_paid": "money: amount actually paid or approved per month. null if not stated",
+        "daily_benefit": "money",
+        "monthly_maximum": "money: policy monthly maximum",
+        "lifetime_max": "money",
+        "benefits_used": "money",
+        "benefit_months_remaining": "integer: only if the document states it",
+        "unlimited_benefit_period": "boolean: true only if the document says the benefit period is unlimited or lifetime"
+      },
+      "rules": [
+        "A policy maximum is coverage, not a payment. Put it in monthly_maximum or daily_benefit, never in monthly_benefit_paid."
+      ]
+    },
+    {
+      "type": "property_valuation",
+      "label": "Home valuation",
+      "group": "qualification",
+      "feeds": [
+        "homeEquity"
+      ],
+      "description": "Appraisal, broker market estimate or property tax assessment of a home.",
+      "hints": "Appraised value, market value, assessed value, property address, comparable sales.",
+      "fields": {
+        "property_address": "string",
+        "owner_name": "string",
+        "market_value": "money: the appraised or market value; for a tax bill, the assessed value",
+        "value_basis": "enum(appraisal|market_estimate|tax_assessed|other)"
+      },
+      "rules": [
+        "If the document is a property tax bill or assessment, value_basis is tax_assessed."
+      ]
+    },
+    {
+      "type": "commitment_letter",
+      "label": "Responsible-party commitment",
+      "group": "qualification",
+      "feeds": [
+        "responsibleParty"
+      ],
+      "description": "A letter or agreement where a family member or other person commits to paying a recurring amount toward the applicant's care.",
+      "hints": "I agree to contribute, per month, toward the care of, responsible party, guarantor.",
+      "fields": {
+        "committer_name": "string",
+        "committer_relationship": "string",
+        "applicant_name": "string",
+        "monthly_amount": "money: committed amount per month",
+        "signed": "boolean: true only if a signature is present",
+        "start_date": "string: YYYY-MM-DD",
+        "end_date": "string: YYYY-MM-DD, null if no end date"
+      },
+      "rules": [
+        "A statement of willingness to help with no amount is not a commitment: leave monthly_amount null."
+      ]
+    },
+    {
+      "type": "medicaid_notice",
+      "label": "Medicaid notice",
+      "group": "qualification",
+      "expects_money": false,
+      "feeds": [
+        "medicaidStatus"
+      ],
+      "description": "State Medicaid notice: approval, pending application, denial or spend-down notice.",
+      "hints": "Medicaid, notice of action, eligibility, application received, spend-down, approved, denied.",
+      "fields": {
+        "agency": "string",
+        "recipient_name": "string",
+        "notice_date": "string: YYYY-MM-DD",
+        "status": "enum(none|pending|enrolled|spend_down|denied): enrolled only if the notice says coverage is approved or active"
+      },
+      "rules": [
+        "A Medicare document is not a Medicaid notice.",
+        "Never copy the Medicaid or case number."
+      ]
+    },
+    {
+      "type": "care_plan",
+      "label": "Physician statement / care assessment",
+      "group": "qualification",
+      "expects_money": false,
+      "feeds": [
+        "plannedLengthOfStay"
+      ],
+      "description": "Physician statement, care assessment, care plan or admission agreement about the resident's care needs or expected stay.",
+      "hints": "Physician statement, diagnosis, level of care, care assessment, expected length of stay, admission agreement, respite stay.",
+      "fields": {
+        "resident_name": "string",
+        "planned_stay_months": "integer: expected length of stay in months, only if stated. Convert years to months. null for open-ended."
+      }
+    },
+    {
+      "type": "tax_return",
+      "label": "Tax return",
+      "group": "qualification",
+      "feeds": [
+        "monthlyIncome"
+      ],
+      "description": "A filed personal income tax return (for example Form 1040) or IRS tax transcript. Not a single 1099 form.",
+      "hints": "Form 1040, tax return, filing status, total income, adjusted gross income, tax year, transcript.",
+      "fields": {
+        "tax_year": "integer",
+        "taxpayer_name": "string",
+        "income_streams": [
+          {
+            "source": "string: the income line, e.g. pensions and annuities, social security benefits, wages",
+            "monthly_amount": "money: the yearly figure divided by 12",
+            "converted_from_annual": "boolean: true when divided from a yearly figure",
+            "is_net_of_deductions": "boolean",
+            "note": "string: the yearly figure as printed"
+          }
+        ]
+      },
+      "rules": [
+        "One entry per kind of recurring income. Never add total income or adjusted gross income as a stream: they are totals.",
+        "Capital gains and other one-off amounts are not recurring income."
+      ]
+    },
+    {
+      "type": "trust_document",
+      "label": "Trust document / asset schedule",
+      "group": "qualification",
+      "expects_money": false,
+      "feeds": [
+        "liquidAssets",
+        "recentTransfers",
+        "monthsSinceLargestTransfer"
+      ],
+      "description": "Trust agreement, certificate of trust or schedule of assets held in a trust.",
+      "hints": "Trust agreement, grantor, trustee, beneficiary, revocable, irrevocable, Schedule A.",
+      "fields": {
+        "document_date": "string: YYYY-MM-DD",
+        "trust_type": "enum(revocable|irrevocable|unknown)",
+        "accounts": [
+          {
+            "label": "string",
+            "account_type": "enum(checking|savings|money_market|cd|brokerage|retirement|annuity|cash|other)",
+            "masked_number": "string: last 4 digits only",
+            "balance": "money",
+            "liquidity": "enum(liquid|partial|illiquid): real estate is illiquid; anything in an irrevocable trust is illiquid"
+          }
+        ],
+        "transfers": [
+          {
+            "date": "string: YYYY-MM-DD",
+            "amount": "money",
+            "direction": "enum(out|in|internal): out when the person gave the asset into an irrevocable trust or away",
+            "recipient": "string",
+            "is_gift": "enum(yes|no|unclear)",
+            "lookback_relevant": "boolean"
+          }
+        ]
+      },
+      "rules": [
+        "List only assets and amounts the document states. Never estimate a value."
+      ]
+    },
+    {
+      "type": "power_of_attorney",
+      "label": "Power of attorney / guardianship",
+      "group": "qualification",
+      "expects_money": false,
+      "feeds": [],
+      "description": "Power of attorney, guardianship or conservatorship order. It grants authority and states no money.",
+      "hints": "Power of attorney, attorney-in-fact, agent, principal, guardianship, conservator, letters of guardianship.",
+      "fields": {
+        "document_date": "string: YYYY-MM-DD"
+      }
+    }
+  ]
+}

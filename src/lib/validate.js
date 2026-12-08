@@ -272,7 +272,7 @@ function derive(data) {
 }
 
 function isEmptyResult(d) {
-  const skip = new Set(["additional_fields", "conflicts", "extraction_notes"]);
+  const skip = new Set(["additional_fields", "conflicts", "extraction_notes", "evidence_meta"]);
   const has = (v) => (Array.isArray(v) ? v.some(has) : v && typeof v === "object" ? Object.values(v).some(has) : v !== null && v !== "" && v !== undefined);
   return !Object.entries(d).some(([k, v]) => !skip.has(k) && has(v));
 }

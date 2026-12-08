@@ -5,13 +5,13 @@
 const test = require("node:test");
 const assert = require("node:assert");
 
-const config = require("../lib/config");
+const config = require("../src/lib/config");
 config.azure.endpoint = "https://fake.test";
 config.azure.key = "k";
 config.azure.pollMs = 1;
 config.azure.rateLimitWaitMs = 1;
 
-const { analyzeLayout } = require("../lib/azure");
+const { analyzeLayout } = require("../src/lib/azure");
 
 /**
  * Fake service: a document of `docPages` pages. Each request returns at most
@@ -111,11 +111,11 @@ test("unknown page count (images, Office files): no chunking, nothing invented",
 });
 
 test("files over the page cap report the pages that were skipped", async () => {
-  fakeAzure({ docPages: 40, perRequest: 100 }); // full tier returns all 40 in one go
-  const r = await analyzeLayout(Buffer.from("x"), "application/pdf", { totalPages: 40 });
+  fakeAzure({ docPages: 110, perRequest: 200 }); // full tier returns everything in one go
+  const r = await analyzeLayout(Buffer.from("x"), "application/pdf", { totalPages: 110 });
   assert.deepStrictEqual(r.missingPages, []);
-  fakeAzure({ docPages: 40, perRequest: 2 });
-  const capped = await analyzeLayout(Buffer.from("x"), "application/pdf", { totalPages: 40 });
+  fakeAzure({ docPages: 110, perRequest: 2 });
+  const capped = await analyzeLayout(Buffer.from("x"), "application/pdf", { totalPages: 110 });
   assert.ok(capped.missingPages.length > 0);
-  assert.ok(capped.missingPages.every((n) => n > 30));
+  assert.ok(capped.missingPages.every((n) => n > 100));
 });

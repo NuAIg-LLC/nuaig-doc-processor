@@ -17,7 +17,7 @@ const config = require("./config");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const MAX_PAGES = 30; // cost and latency guard
+const MAX_PAGES = config.maxPages;
 const CONCURRENCY = 2; // the free tier rate-limits polling hard; polling also backs off on 429
 
 class OcrError extends Error {

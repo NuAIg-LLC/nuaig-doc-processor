@@ -59,6 +59,7 @@ function load() {
       rules: t.rules || [],
       fallback: Boolean(t.fallback),
       expectsMoney: t.expects_money !== false,
+      feeds: t.feeds || [], // qualification fields this type can supply; none = not relevant
       schema: compileObject({ ...fields, ...TAIL }, defs, t.type),
     });
   }
@@ -70,6 +71,12 @@ function load() {
 }
 
 const TAIL = {
+  evidence_meta: {
+    issuer: "string: the institution or person who produced the document",
+    issue_date: "string: the date the document was issued, as YYYY-MM-DD",
+    period_start: "string: start of the period covered, as YYYY-MM-DD, null if none",
+    period_end: "string: end of the period covered, as YYYY-MM-DD, null if none",
+  },
   additional_fields: [
     {
       key: "string: snake_case name for a labelled value that is on the document but has no field above",
