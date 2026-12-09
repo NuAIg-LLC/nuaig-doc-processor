@@ -309,8 +309,19 @@ const anyApproved = () => decidable().some((d) => state.decisions[d.id] === "app
 
 /* ───────────────────────── rendering ───────────────────────── */
 
-/** Review opens as soon as one file is done. The financials wait until every file is processed. */
-const ready = (page = 2) => Boolean(state.base?.documents.length) && (page < 3 || !busy());
+/** Every page can be opened, even with nothing uploaded (it shows an empty page). The financials wait while files are still being processed. */
+const ready = (page = 2) => page < 3 || !busy();
+
+/** What a page shows before there is anything to show on it. */
+function emptyPage(title, heading, body, back, next) {
+  return [
+    h("div", { class: "section-head" }, h("h2", {}, title)),
+    h("div", { class: "empty-state" },
+      h("p", { class: "empty-title" }, heading),
+      h("p", { class: "empty-body" }, body)),
+    pageNav(back, next),
+  ];
+}
 
 function goTo(page) {
   if (page > 1 && !ready(page)) return;
@@ -642,7 +653,13 @@ function documentPanel(d) {
 function renderReview() {
   const root = $("#review");
   const docs = state.base?.documents || [];
-  if (!docs.length) return root.replaceChildren();
+  if (!docs.length) {
+    const waiting = state.files.some((f) => !f.result);
+    return root.replaceChildren(...emptyPage("Review documents",
+      waiting ? "Documents are still being processed" : "No documents to review yet",
+      waiting ? "Each document appears here as soon as it has been read." : "Upload documents first. Each one will appear here to check and verify.",
+      { to: 1, text: "← Upload" }, { to: 3, text: "Financials →" }));
+  }
   if (!docs.some((d) => d.id === state.tab)) state.tab = (waiting()[0] || docs[0]).id;
   const left = waiting().length;
   const more = state.files.filter((f) => !f.result).length;
@@ -722,7 +739,12 @@ const settledCount = () => Object.entries(state.current?.qualification.fields ||
 
 function renderQualification() {
   const root = $("#qualification");
-  if (!state.current?.documents.length) return root.replaceChildren();
+  if (!state.current?.documents.length) {
+    return root.replaceChildren(...emptyPage("Financials",
+      "No financials yet",
+      "Upload and verify documents first. Their figures can then be brought in here.",
+      { to: 2, text: "← Review documents" }));
+  }
   const done = settledCount();
   root.replaceChildren(
     h("div", { class: "section-head" },
@@ -823,7 +845,8 @@ function renderDecision() {
 function renderSteps() {
   const at = state.page - 1;
   [...$("#steps").children].forEach((li, i) => {
-    li.className = i < at || (state.final && i === 2) ? "done" : i === at ? "now" : "";
+    const has = [state.files.length > 0, Boolean(state.base?.documents.length), true][i]; // a step with nothing in it is not ticked
+    li.className = (i < at && has) || (state.final && i === 2) ? "done" : i === at ? "now" : "";
     li.classList.toggle("link", i !== at && (i === 0 || ready(i + 1)));
     li.tabIndex = i !== at && (i === 0 || ready(i + 1)) ? 0 : -1;
     if (i === at) li.setAttribute("aria-current", "step");
@@ -834,7 +857,6 @@ function renderSteps() {
 function render() {
   const key = document.activeElement?.getAttribute?.("data-key");
   const y = window.scrollY;
-  if (!state.files.length) state.page = 1;
   $("#page1").hidden = state.page !== 1;
   $("#review").hidden = state.page !== 2;
   $("#qualification").hidden = $("#decision").hidden = state.page !== 3;

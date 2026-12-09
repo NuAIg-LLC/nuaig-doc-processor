@@ -3,65 +3,93 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Nuaig Doc Processor v4</title>
+  <title>finQ Doc Processor</title>
   <link rel="icon" href="data:," />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700;800&display=swap" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <header class="top">
-    <div class="wrap top-in">
-      <div class="logo" aria-hidden="true">N</div>
+  <section class="login-screen" id="login" hidden>
+    <div class="login-panel">
+      <span class="brand panel" aria-label="finQ Doc Processor"><span class="wordmark panel"><span>fin</span><span class="q">Q</span></span><span class="product">Doc Processor</span></span>
       <div>
-        <h1>Nuaig Doc Processor</h1>
-        <p>Financial qualification from documents</p>
+        <h2>Documents in, figures out.</h2>
+        <p>finQ Doc Processor reads the documents for a household and brings the figures for the financial assessment together.</p>
       </div>
-      <span class="grow"></span>
-      <span id="service" class="pill">Connecting</span>
-      <button class="btn" id="logout" type="button" hidden>Sign out</button>
+      <small>NuAIg · AI and data advisory for senior living</small>
     </div>
-  </header>
-
-  <section class="wrap login-wrap" id="login" hidden>
-    <form class="card login" id="loginForm">
-      <h2>Sign in</h2>
-      <label>Username <input id="loginUser" name="username" autocomplete="username" required /></label>
-      <label>Password <input id="loginPass" name="password" type="password" autocomplete="current-password" required /></label>
-      <p class="problem" id="loginProblem" role="alert" hidden></p>
-      <button class="btn primary" type="submit" id="loginGo">Sign in</button>
-    </form>
+    <div class="login-side">
+      <form class="login" id="loginForm">
+        <h2>Sign in</h2>
+        <label>Username <input id="loginUser" name="username" autocomplete="username" required /></label>
+        <label>Password <input id="loginPass" name="password" type="password" autocomplete="current-password" required /></label>
+        <p class="problem" id="loginProblem" role="alert" hidden></p>
+        <button class="btn primary" type="submit" id="loginGo">Sign in</button>
+      </form>
+    </div>
   </section>
 
-  <main class="wrap">
-    <ol class="steps" id="steps">
-      <li>Upload</li>
-      <li>Review documents</li>
-      <li>Financials and decision</li>
-    </ol>
+  <div class="shell">
+    <nav class="rail" aria-label="Primary">
+      <div class="rail-brand">
+        <span class="brand" aria-label="finQ Doc Processor"><span class="wordmark"><span>fin</span><span class="q">Q</span></span><span class="product">Doc Processor</span></span>
+      </div>
+      <div class="rail-list">
+        <p class="rail-label">Journey</p>
+        <ol class="steps" id="steps">
+          <li>Upload</li>
+          <li>Review documents</li>
+          <li>Financials and decision</li>
+        </ol>
+      </div>
+    </nav>
 
-    <section class="upload card" id="page1">
-      <div class="drop" id="drop" tabindex="0" role="button" aria-label="Upload one or more documents">
-        <div class="drop-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+    <div class="shell-main">
+      <header class="topbar">
+        <p class="crumb-mono">finQ</p>
+        <span class="sep" aria-hidden="true">/</span>
+        <p class="crumb">Doc Processor</p>
+        <span class="grow"></span>
+        <span id="service" class="pill">Connecting</span>
+        <button class="btn" id="logout" type="button" hidden>Sign out</button>
+      </header>
+
+      <main class="wrap">
+        <div id="page1">
+          <header class="screen-head">
+            <p class="eyebrow">Step 1 of 3</p>
+            <h1>Upload documents</h1>
+            <p>Add the statements, returns and letters for one household. Each file is read and checked.</p>
+          </header>
+          <section class="upload card">
+            <div class="drop" id="drop" tabindex="0" role="button" aria-label="Upload one or more documents">
+              <div class="drop-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+              </div>
+              <h2 id="dropTitle">Upload one or more documents</h2>
+              <p>Drag them here, or click to browse</p>
+              <small id="limits">PDF, Word, Excel, PowerPoint, HTML or images</small>
+              <input type="file" id="file" multiple hidden />
+            </div>
+            <p class="problem" id="problem" role="alert" hidden></p>
+            <div class="upload-foot">
+              <label class="sample">Try a sample
+                <select id="sample"><option value="">Choose a test file…</option></select>
+              </label>
+            </div>
+            <ul class="queue" id="queue" aria-live="polite"></ul>
+            <div class="page-nav" id="nav1"></div>
+          </section>
         </div>
-        <h2 id="dropTitle">Upload one or more documents</h2>
-        <p>Drag them here, or click to browse</p>
-        <small id="limits">PDF, Word, Excel, PowerPoint, HTML or images</small>
-        <input type="file" id="file" multiple hidden />
-      </div>
-      <p class="problem" id="problem" role="alert" hidden></p>
-      <div class="upload-foot">
-        <label class="sample">Try a sample
-          <select id="sample"><option value="">Choose a test file…</option></select>
-        </label>
-      </div>
-      <ul class="queue" id="queue" aria-live="polite"></ul>
-      <div class="page-nav" id="nav1"></div>
-    </section>
 
-    <section id="review"></section>
-    <section id="qualification"></section>
-    <section id="decision"></section>
-  </main>
+        <section id="review"></section>
+        <section id="qualification"></section>
+        <section id="decision"></section>
+      </main>
+    </div>
+  </div>
 
   <dialog id="viewer" aria-label="Original document">
     <div class="viewer-head">

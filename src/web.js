@@ -123,7 +123,7 @@ app.use((err, _req, res, _next) => {
 function start() {
   templates.all(); // fail fast on a bad template file
   return app.listen(config.port, config.host, () => {
-    console.log(`\n  Nuaig Doc Processor v4  ->  http://localhost:${config.port}`);
+    console.log(`\n  finQ Doc Processor  ->  http://localhost:${config.port}`);
     console.log(`  Azure OCR : ${config.azureReady ? "configured" : "NOT configured (AZURE_DI_ENDPOINT / AZURE_DI_KEY)"}`);
     console.log(`  OpenAI    : ${config.llmReady ? `ready (${config.llm.model})` : "NOT configured (OPENAI_API_KEY)"}\n`);
   });

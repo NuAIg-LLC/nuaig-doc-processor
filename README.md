@@ -1,4 +1,4 @@
-# Nuaig Doc Processor v4
+# finQ Doc Processor
 
 Three pages: **1 Upload → 2 Review documents → 3 Financials and the final decision**.
 Use the buttons or the steps bar to move between pages, and the ← → arrows to move between documents.
