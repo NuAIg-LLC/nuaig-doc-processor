@@ -1,0 +1,300 @@
+/* ============================================================================
+   The stylesheet source. Build it with `npm run build:css`, which writes
+   public/styles.css — that generated file is what the browser loads, so there
+   is no Tailwind at runtime and no build step on deploy.
+
+   Automatic source detection is off. Tailwind otherwise walks the whole
+   repository and finds "utilities" inside the extraction templates and the
+   sample documents, which is how a stylesheet grows a thousand rules nobody
+   wrote.
+   ============================================================================ */
+
+@import "tailwindcss" source(none);
+
+@source "../public/index.html";
+@source "../public/app.js";
+
+/* ============================================================================
+   Design tokens, copied verbatim from the parent product's single source of
+   colour: packages/ui/src/tokens.css in nuaig-financial-assessment-tool.
+
+   Copied, not approximated. This application exists to be folded back into
+   that one, so a value that drifts here is a difference somebody has to
+   reconcile later. When the parent's tokens change, replace this block
+   wholesale rather than editing it. No rule below may use a literal colour.
+   ============================================================================ */
+
+:root {
+  /* surfaces — canvas is the CARD; the page field is at the foot of this block */
+  --sp-canvas: #ffffff;
+  --sp-chrome: #ffffff;
+  --sp-raise: #ececf3;
+  --sp-field: #f8f8fc;
+
+  /* lines */
+  --sp-line: #e5e5ee;
+  --sp-line-soft: #f0f0f5;
+
+  /* text, four steps — every one AA on every surface above */
+  --sp-ink: #131320;
+  --sp-ink-2: #3a3d4d;
+  --sp-ink-3: #53556b;
+  --sp-ink-4: #66697d;
+
+  /* brand */
+  --sp-accent: #5b3df5;
+  --sp-accent-ink: #4a2fd6;
+  --sp-accent-soft: #eeeaff;
+  --sp-accent-line: #d4ccff;
+  --sp-on-accent: #ffffff;
+
+  /* semantic — never reused for navigation or branding */
+  --sp-good: #087a6e;
+  --sp-good-soft: #e4f5f2;
+  --sp-warn: #976305;
+  --sp-warn-soft: #fdf2de;
+  --sp-warn-line: #f1dfb6;
+  --sp-bad: #c72e46;
+  --sp-bad-soft: #fdeaee;
+  --sp-mint: #19c39a;
+  --sp-mint-track: #e3e3ef;
+
+  /* inverse chip */
+  --sp-invert: #131320;
+  --sp-on-invert: #ffffff;
+
+  /* maker brand — NuAIg. Fixed across themes; marks and large type only. */
+  --brand-azure: #069bdf;
+  --brand-azure-text: #05719f;
+  --brand-ink: #111111;
+
+  /* sign-in panel. Always dark; darker still in dark mode. */
+  --lg-panel: #0f1320;
+  --lg-panel-2: #151a2b;
+  --lg-panel-ink: #e9ebf3;
+  --lg-panel-ink-2: #9ba3bc;
+  --lg-panel-line: rgba(233, 235, 243, 0.1);
+  --lg-panel-accent: #a99aff;
+
+  /* the page field: a flat tint under white cards, no gradient or grain */
+  --sp-canvas-top: #f3f3f8;
+  --sp-canvas-bottom: #f3f3f8;
+  --sp-chrome-top: #ffffff;
+  --sp-chrome-bottom: #ffffff;
+  --sp-chrome-edge: #e5e5ee;
+
+  --font-ui: "Manrope", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono-ui: "IBM Plex Mono", ui-monospace, "SFMono-Regular", monospace;
+
+  color-scheme: light;
+}
+
+/*
+ * The dark palette is DERIVED, not inverted: chrome goes darker than content,
+ * the accent lifts so it is readable on a dark canvas, text ON the accent
+ * flips to near-black, and the neutrals carry a violet bias so the greys agree
+ * with the accent. Both blocks are kept so either the OS preference or an
+ * explicit choice overrides cleanly.
+ */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --sp-canvas: #1a1a24;
+    --sp-chrome: #16161f;
+    --sp-raise: #23232f;
+    --sp-field: #1e1e29;
+    --sp-line: #2e2e3c;
+    --sp-line-soft: #26262f;
+    --sp-ink: #ececf2;
+    --sp-ink-2: #b4b4c4;
+    --sp-ink-3: #9a9aad;
+    --sp-ink-4: #8b8ba0;
+    --sp-accent: #9b82ff;
+    --sp-accent-ink: #b3a0ff;
+    --sp-accent-soft: #241d45;
+    --sp-accent-line: #3b2f6b;
+    --sp-on-accent: #0b0912;
+    --sp-good: #45d6c0;
+    --sp-good-soft: #10302c;
+    --sp-warn: #f0bd6b;
+    --sp-warn-soft: #2f2615;
+    --sp-warn-line: #473718;
+    --sp-bad: #ff8a9c;
+    --sp-bad-soft: #331a21;
+    --sp-mint: #35d6ac;
+    --sp-mint-track: #2c2c45;
+    --sp-invert: #ececf2;
+    --sp-on-invert: #1a1a24;
+    --lg-panel: #07080e;
+    --lg-panel-2: #0e111b;
+    --sp-canvas-top: #121219;
+    --sp-canvas-bottom: #121219;
+    --sp-chrome-top: #16161f;
+    --sp-chrome-bottom: #16161f;
+    --sp-chrome-edge: #2e2e3c;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --sp-canvas: #1a1a24;
+  --sp-chrome: #16161f;
+  --sp-raise: #23232f;
+  --sp-field: #1e1e29;
+  --sp-line: #2e2e3c;
+  --sp-line-soft: #26262f;
+  --sp-ink: #ececf2;
+  --sp-ink-2: #b4b4c4;
+  --sp-ink-3: #9a9aad;
+  --sp-ink-4: #8b8ba0;
+  --sp-accent: #9b82ff;
+  --sp-accent-ink: #b3a0ff;
+  --sp-accent-soft: #241d45;
+  --sp-accent-line: #3b2f6b;
+  --sp-on-accent: #0b0912;
+  --sp-good: #45d6c0;
+  --sp-good-soft: #10302c;
+  --sp-warn: #f0bd6b;
+  --sp-warn-soft: #2f2615;
+  --sp-warn-line: #473718;
+  --sp-bad: #ff8a9c;
+  --sp-bad-soft: #331a21;
+  --sp-mint: #35d6ac;
+  --sp-mint-track: #2c2c45;
+  --sp-invert: #ececf2;
+  --sp-on-invert: #1a1a24;
+  --lg-panel: #07080e;
+  --lg-panel-2: #0e111b;
+  --sp-canvas-top: #121219;
+  --sp-canvas-bottom: #121219;
+  --sp-chrome-top: #16161f;
+  --sp-chrome-bottom: #16161f;
+  --sp-chrome-edge: #2e2e3c;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: var(--font-ui);
+  --font-mono: var(--font-mono-ui);
+}
+
+/* ============================================================================
+   The base layer, from the parent's apps/web/app/globals.css.
+   ============================================================================ */
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    background: var(--sp-canvas);
+    color: var(--sp-ink);
+    font-family: var(--font-ui);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /*
+   * The rail adapts instead of scrolling. A scrollbar in primary navigation is
+   * a failure: the point of the rail is that every destination is visible at
+   * once. The two steps below 640px exist only for windows shorter than anyone
+   * works in.
+   */
+  .nav-list {
+    overflow: hidden;
+  }
+  .nav-group {
+    margin-bottom: 22px;
+  }
+  .nav-group:last-child {
+    margin-bottom: 0;
+  }
+  .nav-group-label {
+    padding-bottom: 9px;
+  }
+  .nav-item {
+    padding-block: 8px;
+    margin-bottom: 2px;
+  }
+
+  @media (max-height: 640px) {
+    .nav-group {
+      margin-bottom: 12px;
+    }
+    .nav-group-label {
+      padding-bottom: 6px;
+    }
+    .nav-item {
+      padding-block: 5px;
+      margin-bottom: 1px;
+    }
+  }
+
+  @media (max-height: 540px) {
+    .nav-group {
+      margin-bottom: 7px;
+    }
+    .nav-group-label {
+      padding-bottom: 4px;
+      font-size: 9px;
+    }
+    .nav-item {
+      padding-block: 3px;
+      font-size: 12px;
+    }
+  }
+
+  /*
+   * Textured surfaces. Board paints no texture on the field: a tinted page with
+   * white cards and hairlines is what creates depth here, and decoration over
+   * it reads as dirt on the screen. The gradients stay because the tokens
+   * define them; today both stops are the same colour.
+   */
+  .surface-canvas,
+  .surface-chrome {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .surface-canvas {
+    background-image: linear-gradient(
+      176deg,
+      var(--sp-canvas-top) 0%,
+      var(--sp-canvas-bottom) 100%
+    );
+  }
+
+  .surface-chrome {
+    background-image: linear-gradient(
+      180deg,
+      var(--sp-chrome-top) 0%,
+      var(--sp-chrome-bottom) 100%
+    );
+    /* Catches the light along the edge that meets the content. */
+    box-shadow: inset -1px 0 0 0 var(--sp-chrome-edge);
+  }
+
+  ::selection {
+    background: var(--sp-accent-soft);
+    color: var(--sp-accent-ink);
+  }
+
+  /* The modal used to show an original document, and the page behind it. */
+  dialog::backdrop {
+    background: rgb(0 0 0 / 0.45);
+  }
+  body:has(dialog[open]) {
+    overflow: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

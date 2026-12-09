@@ -5,7 +5,9 @@
   "main": "src/web.js",
   "scripts": {
     "start": "node src/web.js",
-    "test": "node --test \"test/*.test.js\""
+    "test": "node --test \"test/*.test.js\"",
+    "build:css": "tailwindcss -i styles/app.css -o public/styles.css --minify",
+    "watch:css": "tailwindcss -i styles/app.css -o public/styles.css --watch"
   },
   "engines": {
     "node": "24.x"
@@ -15,5 +17,9 @@
     "express": "^4.21.2",
     "multer": "^2.5.0",
     "pdf-lib": "^1.17.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "tailwindcss": "^4.3.5"
   }
 }
