@@ -106,6 +106,7 @@ function buildOutput(analyses, evaluation) {
       documentType: doc.document_type || null,
       documentLabel: doc.label || d.label || null,
       confidence: doc.gate?.confidence ?? null,
+      ocr: doc.ocr || null, // how well OCR read the pages: average, lowest page, low-scored words
       decision,
       reasons: d.reasons,
       checks: d.checks,

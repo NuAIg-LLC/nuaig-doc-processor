@@ -119,3 +119,15 @@ test("files over the page cap report the pages that were skipped", async () => {
   assert.ok(capped.missingPages.length > 0);
   assert.ok(capped.missingPages.every((n) => n > 100));
 });
+
+test("word confidence is summarised per page", async () => {
+  global.fetch = async (url, init = {}) => {
+    if (init.method === "POST") return { status: 202, headers: { get: () => "https://fake.test/op/1" }, text: async () => "" };
+    const words = [0.99, 0.95, 0.5, 0.9].map((confidence) => ({ confidence }));
+    return { ok: true, json: async () => ({ status: "succeeded", analyzeResult: { content: "abc", pages: [{ pageNumber: 1, spans: [{ offset: 0, length: 3 }], words }], tables: [] } }) };
+  };
+  const r = await analyzeLayout(Buffer.from("x"), "application/pdf", {});
+  assert.strictEqual(r.pages[0].scored, 4);
+  assert.strictEqual(r.pages[0].lowWords, 1);
+  assert.ok(Math.abs(r.pages[0].confidence - 0.835) < 1e-9);
+});

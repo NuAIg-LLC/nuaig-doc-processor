@@ -1,5 +1,9 @@
 "use strict";
 
+// These tests call the API directly, without signing in.
+process.env.APP_USERNAME = "";
+process.env.APP_PASSWORD = "";
+
 /** The public function and the HTTP routes, with Azure OCR and the model stubbed. */
 
 const test = require("node:test");

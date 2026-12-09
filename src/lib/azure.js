@@ -18,6 +18,7 @@ const config = require("./config");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const MAX_PAGES = config.maxPages;
+const LOW_WORD = 0.8; // a word scored below this counts as low confidence
 const CONCURRENCY = 2; // the free tier rate-limits polling hard; polling also backs off on 429
 
 class OcrError extends Error {
@@ -80,7 +81,15 @@ function shape(result) {
   const pages = (result?.pages || []).map((p) => {
     const span = p.spans?.[0];
     const text = span ? content.slice(span.offset, span.offset + span.length) : "";
-    return { page: p.pageNumber, text, words: p.words?.length ?? 0 };
+    // Azure scores every word from 0 to 1. Keep a summary per page, not every word.
+    const scores = (p.words || []).map((w) => w.confidence).filter((c) => typeof c === "number");
+    const sum = scores.reduce((a, c) => a + c, 0);
+    return {
+      page: p.pageNumber, text, words: p.words?.length ?? 0,
+      confidence: scores.length ? sum / scores.length : null,
+      scored: scores.length,
+      lowWords: scores.filter((c) => c < LOW_WORD).length,
+    };
   });
   return { content, pages, tables: (result?.tables || []).length };
 }

@@ -31,6 +31,23 @@ const EMPTY_BUCKETS = () => ({
 
 const clock = () => Number(process.hrtime.bigint() / 1000000n);
 
+/** How well OCR read the pages of one document. Null when Azure gave no scores. */
+function ocrScore(pages, wanted) {
+  const mine = pages.filter((p) => wanted.includes(p.page) && typeof p.confidence === "number" && p.scored > 0);
+  if (!mine.length) return null;
+  const words = mine.reduce((a, p) => a + p.scored, 0);
+  const average = mine.reduce((a, p) => a + p.confidence * p.scored, 0) / words;
+  const low = mine.reduce((a, p) => a + (p.lowWords || 0), 0);
+  const lowest = mine.reduce((a, p) => (p.confidence < a.confidence ? p : a));
+  return {
+    average: Math.round(average * 1000) / 1000,
+    lowWordPercent: Math.round((low / words) * 1000) / 10,
+    words,
+    lowestPage: { page: lowest.page, confidence: Math.round(lowest.confidence * 1000) / 1000 },
+    pages: mine.map((p) => ({ page: p.page, confidence: Math.round(p.confidence * 1000) / 1000 })),
+  };
+}
+
 function overallStatus(docs) {
   if (docs.some((d) => d.status === "ok")) return "ok";
   if (docs.some((d) => d.status === "needs_review")) return "needs_review";
@@ -106,6 +123,7 @@ async function process_(filename, buf, onStage = () => {}, { only } = {}) {
     const doc = {
       index: 0,
       pages: ocr.pages.map((p) => p.page),
+      ocr: ocrScore(ocr.pages, ocr.pages.map((p) => p.page)),
       status: "unreadable",
       document_type: "unreadable",
       label: "Unreadable",
@@ -203,6 +221,7 @@ async function process_(filename, buf, onStage = () => {}, { only } = {}) {
   );
   timings.extract = clock() - tExt;
   timings.total = clock() - t0;
+  for (const d of documents) d.ocr = ocrScore(pages, d.pages);
 
   const status = documents.some((d) => d.status === "error") && !documents.some((d) => d.status === "ok") ? "error" : overallStatus(documents);
   return { ...base, status, documents, timings };

@@ -1,6 +1,7 @@
 # Nuaig Doc Processor v4
 
-One page, top to bottom: **upload → review each document → qualification fields → approve or reject**.
+Three pages: **1 Upload → 2 Review documents → 3 Qualification fields and the final decision**.
+Use the buttons or the steps bar to move between pages, and the ← → arrows to move between documents.
 Needs Node.js 24, an Azure Document Intelligence resource and an OpenAI API key.
 Runs on **http://localhost:5003**.
 
@@ -17,25 +18,31 @@ npm test                  # no network or keys needed
 `AZURE_DI_KEY` and `OPENAI_API_KEY` under Environment Variables, and leave Root Directory empty.
 
 - Files are limited to **4 MB** each there (Vercel refuses larger requests).
-- The app has **no login**: turn on Vercel Deployment Protection, or anyone with the link can
-  upload files and spend your Azure and OpenAI credit.
+- **Login:** set `APP_USERNAME` and `APP_PASSWORD` in the Vercel project settings (Environment Variables)
+  and redeploy. On Vercel, until both are set nobody can sign in, so the app stays locked. The login is one
+  shared account and a signed cookie (12 hours); `SESSION_SECRET` is optional. Locally, put the same two
+  lines in `.env`. Never commit the password.
 
 ## Approval rules
 
-- A document that **passed** validation is included in the proposed figures; **Reject** removes it.
-- A document that **needs attention or failed** counts only if you **Approve anyway**.
-- Documents with nothing extracted cannot be approved.
-- The final **Approve** unlocks once every **passed** document is approved or rejected and at
-  least one document is approved. **Approve all that passed** does this in one click.
+- A document that **passed** validation is included in the proposed figures until you **Reject** it.
+- A document that **needs attention or failed** counts only if you **Verify anyway**.
+- After **Verify** or **Reject** the document is locked. **Edit** unlocks it so it can be changed and
+  verified or rejected again.
+- Each document has its own **Review note**.
+- The upload list shows **Needs review**, **Verified** or **Rejected** for each file.
+- Documents with nothing extracted cannot be verified.
+- The final **Approve** unlocks once every **passed** document is verified or rejected and at
+  least one document is verified. **Verify all that passed** does this in one click.
 - Unconfirmed fields are left blank in the result.
-- **Rules and settings** are shown with the final decision. Defaults: today, gross income, 90-day
-  statements, 60-month look-back. **Re-analyze** applies changes without reading files again.
+- The age rule and **Rules and settings** panels are hidden for now (`SHOW_RULES` in `public/app.js`).
+  Defaults: today, gross income, 90-day statements, 60-month look-back.
 
 ## Correcting figures
 
-The values under **Figures** can be edited. Totals recalculate at once, the value the AI read is kept
-and shown with **Undo**. Editing does not make a
-document count: it still has to pass or be approved. Re-analyzing a document discards its edits.
+The values under **Figures** can be edited. A changed value is held until the document is verified; only then do the totals
+change. The value the AI read is kept and shown with **Undo**. Editing does not make a
+document count: it still has to pass or be verified. Re-analyzing a document discards its edits.
 
 ## Categories
 

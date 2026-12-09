@@ -215,3 +215,25 @@ test("rejected files never reach OCR", async () => {
   assert.strictEqual(r.status, "rejected");
   assert.strictEqual(r.code, "unsupported_type");
 });
+
+test("each document gets an OCR score from the pages it covers", async () => {
+  reset();
+  const scored = (n, text, confidence, scoredWords, lowWords) => ({ ...page(n, text), confidence, scored: scoredWords, lowWords });
+  scenario = {
+    ocr: ocrOf([scored(1, "Invoice Total $10.00", 0.98, 100, 2), scored(2, "Receipt Total $5.00", 0.86, 100, 30)]),
+    segments: [seg({ pages: [1] }), seg({ pages: [2] })],
+    extract: (d) => d,
+  };
+  const r = await pipeline.process("two.pdf", PDF);
+  assert.strictEqual(r.documents[0].ocr.average, 0.98);
+  assert.strictEqual(r.documents[0].ocr.lowWordPercent, 2);
+  assert.strictEqual(r.documents[1].ocr.average, 0.86);
+  assert.deepStrictEqual(r.documents[1].ocr.lowestPage, { page: 2, confidence: 0.86 });
+});
+
+test("no OCR score when the service gave none", async () => {
+  reset();
+  scenario = { ocr: ocrOf([page(1, "Invoice Total $10.00")]), segments: [seg()], extract: (d) => d };
+  const r = await pipeline.process("one.pdf", PDF);
+  assert.strictEqual(r.documents[0].ocr, null);
+});

@@ -16,6 +16,7 @@ const root = path.join(__dirname, "..");
 const app = express();
 app.disable("x-powered-by");
 app.use(express.static(path.join(root, "public")));
+require("./lib/auth").routes(app, express);
 
 // Memory only: the server keeps no copy of any document.
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: config.maxBytes + 1024 * 1024 } });

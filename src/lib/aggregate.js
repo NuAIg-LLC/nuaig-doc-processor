@@ -318,7 +318,7 @@ function homeEquity(docs, settings) {
   }
   if (!owed.length && !settings.noMortgageConfirmed) {
     doubt = true;
-    notes.push("No mortgage statement was accepted. Upload it, or enter home equity manually.");
+    notes.push("No mortgage statement was accepted. Upload it to work out home equity.");
   }
   const equity = (cents(lead.value) - owed.reduce((s, l) => s + cents(l.balance), 0)) / 100;
   if (equity < 0) notes.push("Loans exceed the home value; equity is shown as 0.");

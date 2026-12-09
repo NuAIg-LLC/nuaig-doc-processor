@@ -5,6 +5,9 @@
 
 const $ = (s) => document.querySelector(s);
 
+// Age rule and rules/settings panels are hidden for now. Set to true to show them again.
+const SHOW_RULES = false;
+
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -23,8 +26,10 @@ function h(tag, attrs, ...kids) {
 const state = {
   status: null,
   files: [], // { id, name, url, stage, result }
-  decisions: {}, // documentId -> "approve" | "reject"
-  manual: {},
+  decisions: {}, // documentId -> "approve" (shown as Verified) | "reject"
+  notes: {}, // documentId -> reviewer's note
+  figDraft: {}, // documentId -> { ref: value | null } typed but not verified yet
+  page: 1, // 1 upload, 2 review documents, 3 qualification and decision
   rules: null, // the settings the figures were calculated with
   draft: null, // settings being edited, applied by "Re-analyze"
   ageDraft: {}, // documentId -> days being typed
@@ -119,6 +124,7 @@ function addFile(name, url, endpoint, body) {
 /** Send a file for analysis, report each stage, return the result. */
 async function request(endpoint, body, onStage) {
   const res = await fetch(endpoint, { method: "POST", body });
+  if (res.status === 401) { showLogin(); throw new Error("Please sign in again."); }
   if (!(res.headers.get("content-type") || "").includes("ndjson")) {
     const j = await res.json().catch(() => ({}));
     throw new Error(j.error || `Request failed (${res.status}).`);
@@ -186,6 +192,7 @@ function readAgain(d, { category, maxAgeDays }) {
       entry.result.status = entry.result.documents.some((x) => x.status === "ok") ? "ok" : fresh.status;
       delete state.decisions[d.id]; // it is a different reading: decide again
       delete state.ageDraft[d.id];
+      delete state.figDraft[d.id];
     } catch (e) {
       entry.categoryError = { id: d.id, message: e.message };
     }
@@ -199,7 +206,7 @@ function removeFile(id) {
   if (i < 0) return;
   const [gone] = state.files.splice(i, 1);
   if (gone.url.startsWith("blob:")) URL.revokeObjectURL(gone.url);
-  for (const key of Object.keys(state.decisions)) if (key.startsWith(`${id}#`)) delete state.decisions[key];
+  for (const bag of [state.decisions, state.notes, state.figDraft]) for (const key of Object.keys(bag)) if (key.startsWith(`${id}#`)) delete bag[key];
   caseChanged();
   render();
   evaluate();
@@ -221,6 +228,7 @@ const defaultRules = () => ({ asOfDate: today(), incomeBasis: "gross", maxStatem
 
 async function post(body) {
   const res = await fetch("/api/evaluate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (res.status === 401) { showLogin(); throw new Error("Please sign in again."); }
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json.error || `Request failed (${res.status}).`);
   return json;
@@ -246,7 +254,7 @@ async function evaluate() {
       if (mineDecision === "reject") reviews[d.id] = "exclude";
       else if (mineDecision === "approve" && d.decision !== "accepted") reviews[d.id] = "approve";
     }
-    const current = await post({ ...common, reviews, manual: state.manual });
+    const current = await post({ ...common, reviews });
     if (mine !== state.evalSeq) return; // a newer request is on its way
     Object.assign(state, { base, current, error: null });
   } catch (e) {
@@ -256,16 +264,36 @@ async function evaluate() {
   render();
 }
 
-function decide(id, value) {
-  if (state.decisions[id] === value) delete state.decisions[id];
-  else {
-    state.decisions[id] = value;
-    // move on to the next document still waiting for a decision
-    const docs = state.base.documents;
-    const at = docs.findIndex((d) => d.id === id);
-    const next = [...docs.slice(at + 1), ...docs.slice(0, at)].find((d) => d.extractedFields && !state.decisions[d.id]);
-    if (next) state.tab = next.id;
+/** Figures typed in the review panel only count once the document is verified. */
+function commitDraft(id) {
+  const [fileId, index] = id.split("#");
+  const doc = state.files.find((f) => f.id === fileId)?.result.documents.find((x) => x.index === Number(index));
+  const edits = { ...doc?.figureEdits };
+  for (const [ref, value] of Object.entries(state.figDraft[id] || {})) {
+    if (value === null) delete edits[ref];
+    else edits[ref] = value;
   }
+  if (doc) doc.figureEdits = Object.keys(edits).length ? edits : undefined;
+  delete state.figDraft[id];
+}
+
+function decide(id, value) {
+  if (value === "approve") commitDraft(id);
+  else delete state.figDraft[id]; // a rejected document keeps its earlier figures
+  state.decisions[id] = value;
+  // move on to the next document still waiting for a decision
+  const docs = state.base.documents;
+  const at = docs.findIndex((d) => d.id === id);
+  const next = [...docs.slice(at + 1), ...docs.slice(0, at)].find((d) => d.extractedFields && !state.decisions[d.id]);
+  if (next) state.tab = next.id;
+  caseChanged();
+  evaluate();
+}
+
+/** Edit: take the decision back so the reviewer can change things and decide again. */
+function reopen(id) {
+  delete state.decisions[id];
+  state.tab = id;
   caseChanged();
   evaluate();
 }
@@ -279,16 +307,63 @@ const anyApproved = () => decidable().some((d) => state.decisions[d.id] === "app
 
 /* ───────────────────────── rendering ───────────────────────── */
 
+const ready = () => !busy() && Boolean(state.base?.documents.length);
+
+function goTo(page) {
+  if (page > 1 && !ready()) return;
+  state.page = page;
+  render();
+  window.scrollTo(0, 0);
+}
+
+/** Back and next buttons for a page. */
+function pageNav(back, next) {
+  return h("div", { class: "page-nav" },
+    back ? h("button", { class: "btn", type: "button", "data-key": `back:${back.to}`, onclick: () => goTo(back.to) }, back.text) : null,
+    h("span", { class: "grow" }),
+    next ? h("button", { class: "btn primary", type: "button", "data-key": `next:${next.to}`, disabled: !ready(), onclick: () => goTo(next.to) }, next.text) : null);
+}
+
+/** Arrows to move between the documents on page 2. */
+function pager(docs) {
+  const at = docs.findIndex((d) => d.id === state.tab);
+  const go = (to) => () => { state.tab = docs[to].id; render(); };
+  return h("div", { class: "pager" },
+    h("button", { class: "btn arrow", type: "button", "aria-label": "Previous document", title: "Previous document", disabled: at <= 0, onclick: go(at - 1) }, "←"),
+    h("span", { class: "muted" }, `Document ${at + 1} of ${docs.length}`),
+    h("button", { class: "btn arrow", type: "button", "aria-label": "Next document", title: "Next document", disabled: at >= docs.length - 1, onclick: go(at + 1) }, "→"));
+}
+
 const isSupporting = (result) => result?.status === "not_relevant" && result.documents?.every((d) => d.document_type === "power_of_attorney");
+
+/** Status of an uploaded file: Needs review, Verified or Rejected. */
+function fileTag(f) {
+  if (isSupporting(f.result)) return ["Supporting document", ""];
+  const invalid = ["error", "rejected", "unreadable", "not_relevant", "not_financial"].includes(f.result.status);
+  if (invalid) return ["Rejected", "failed"];
+  const docs = (state.base?.documents || []).filter((d) => d.extractedFields && d.id.startsWith(`${f.id}#`));
+  if (!docs.length || docs.some((d) => !state.decisions[d.id])) return ["Needs review", "review"];
+  return docs.some((d) => state.decisions[d.id] === "approve") ? ["Verified", "done"] : ["Rejected", "failed"];
+}
+
+/** OCR accuracy of a whole file: the documents' scores, weighted by words read. */
+function fileOcr(f) {
+  const scored = (f.result?.documents || []).map((d) => d.ocr).filter(Boolean);
+  const words = scored.reduce((a, o) => a + o.words, 0);
+  return words ? scored.reduce((a, o) => a + o.average * o.words, 0) / words : null;
+}
+
+const ocrTone = (v) => (v >= 0.9 ? "good" : v >= 0.8 ? "warn" : "bad");
 
 function renderQueue() {
   $("#queue").replaceChildren(...state.files.map((f) => {
     const done = Boolean(f.result);
-    const failed = done && !isSupporting(f.result) && ["error", "rejected", "unreadable", "not_relevant", "not_financial"].includes(f.result.status);
-    return h("li", { class: done ? (failed ? "failed" : "done") : "" },
+    const [tag, tone] = done ? fileTag(f) : [STAGE_TEXT[f.stage] || "Working", ""];
+    return h("li", { class: tone },
       h("div", { class: "queue-row" },
         h("span", { class: "queue-name", title: f.name }, f.name),
-        h("span", { class: "queue-stage" }, done ? (isSupporting(f.result) ? "Supporting document" : !failed ? "Processed" : f.result.status === "error" ? "Not processed" : "Invalid document") : STAGE_TEXT[f.stage] || "Working"),
+        done && fileOcr(f) !== null ? h("span", { class: `pill ${ocrTone(fileOcr(f))}`, title: "OCR accuracy: how confidently the text was read" }, `OCR ${percent(fileOcr(f))}`) : null,
+        h("span", { class: "queue-stage" }, tag),
         h("button", { class: "icon-btn", type: "button", "aria-label": `Remove ${f.name}`, title: "Remove", onclick: () => removeFile(f.id) }, "×")),
       !done && h("div", { class: "bar" }, h("i", { style: `width:${STAGES[f.stage] || 10}%` })));
   }));
@@ -328,17 +403,25 @@ function figuresOf(docId) {
   return out;
 }
 
-/** Keep (or, with null, remove) a reviewer's correction and recalculate. */
-function setFigure(d, ref, value) {
-  const [fileId, index] = d.id.split("#");
-  const doc = state.files.find((f) => f.id === fileId)?.result.documents.find((x) => x.index === Number(index));
-  if (!doc) return;
-  const edits = { ...doc.figureEdits };
-  if (value === null) delete edits[ref];
-  else edits[ref] = value;
-  doc.figureEdits = Object.keys(edits).length ? edits : undefined;
-  caseChanged();
-  evaluate();
+const absolute = (v) => (typeof v === "number" ? Math.abs(v) : v);
+
+/** Hold a typed value (null = go back to what was read). Nothing is recalculated until the document is verified. */
+function setFigure(d, f, value) {
+  const mine = { ...state.figDraft[d.id] };
+  const same = value === null ? !f.edited : value === absolute(f.amount);
+  if (same) delete mine[f.ref];
+  else mine[f.ref] = value;
+  if (Object.keys(mine).length) state.figDraft[d.id] = mine;
+  else delete state.figDraft[d.id];
+  render();
+}
+
+function undoDraft(d, f) {
+  const mine = { ...state.figDraft[d.id] };
+  delete mine[f.ref];
+  if (Object.keys(mine).length) state.figDraft[d.id] = mine;
+  else delete state.figDraft[d.id];
+  render();
 }
 
 const STATUS_OPTIONS = [["none", "None"], ["pending", "Pending"], ["enrolled", "Enrolled"], ["spend_down", "Spend down"], ["denied", "Denied"]];
@@ -371,24 +454,28 @@ function figureRow(d, f) {
   const kind = f.ref.split(".")[0];
   const attrs = { "aria-label": `${f.label}: ${f.note || ""}`, "data-key": `figure:${d.id}:${f.ref}` };
   // Loans are listed as negative in the working; the box holds the amount owed.
-  const now = typeof f.amount === "number" ? Math.abs(f.amount) : f.amount;
-  const was = typeof f.originalAmount === "number" ? Math.abs(f.originalAmount) : f.originalAmount;
+  const counted = absolute(f.amount); // what the totals use now
+  const was = absolute(f.originalAmount);
+  const draft = state.figDraft[d.id]?.[f.ref]; // undefined: nothing typed
+  const pending = draft !== undefined;
+  const now = !pending ? counted : draft === null ? (f.edited ? was : counted) : draft;
+  attrs.disabled = Boolean(state.decisions[d.id]); // verified or rejected: press Edit first
   let input;
   if (kind === "medicaid") {
-    input = h("select", { ...attrs, onchange: (e) => setFigure(d, f.ref, e.target.value) },
+    input = h("select", { ...attrs, onchange: (e) => setFigure(d, f, e.target.value) },
       ...STATUS_OPTIONS.map(([v, t]) => h("option", { value: v, selected: now === v }, t)));
   } else {
     const text = typeof now !== "number" ? "" : kind === "stay" ? String(now) : now.toFixed(2);
     input = h("input", { ...attrs, inputmode: "decimal", value: text, placeholder: "Not read", onchange: (e) => {
       const raw = e.target.value.replace(/[$,\s]/g, "");
-      if (raw === "") return setFigure(d, f.ref, null); // empty goes back to what was read
+      if (raw === "") return setFigure(d, f, null); // empty goes back to what was read
       const n = Number(raw);
       if (!Number.isFinite(n) || n < 0 || (kind === "stay" && (!Number.isInteger(n) || n === 0))) {
         e.target.value = text;
         return problem("Enter a number that is zero or more.");
       }
       problem(null);
-      setFigure(d, f.ref, n);
+      setFigure(d, f, n);
     } });
   }
   const working = workingFor(d, f);
@@ -398,9 +485,26 @@ function figureRow(d, f) {
     h("td", { class: "why" },
       h("p", { class: working.counted ? "line counted" : "line" }, working.line),
       ...working.notes.map((n) => h("p", { class: "note" }, n)),
+      pending ? h("div", { class: "edited" },
+        `Changed · was ${counted === null ? "blank" : shown(f.key, counted)} · counts after you verify `,
+        h("button", { class: "link", type: "button", onclick: () => undoDraft(d, f) }, "Undo")) :
       f.edited ? h("div", { class: "edited" },
         `Edited · was ${was === null ? "blank" : shown(f.key, was)} `,
-        h("button", { class: "link", type: "button", onclick: () => setFigure(d, f.ref, null) }, "Undo")) : null));
+        state.decisions[d.id] ? null : h("button", { class: "link", type: "button", onclick: () => setFigure(d, f, null) }, "Undo")) : null));
+}
+
+const percent = (v) => `${Math.round(v * 1000) / 10}%`;
+
+/** How well OCR read this document, and how sure the AI is about its type. */
+function confidenceRow(d) {
+  const o = d.ocr;
+  const tone = !o ? "mute" : o.average >= 0.9 ? "good" : o.average >= 0.8 ? "warn" : "bad";
+  return row("OCR accuracy",
+    o ? pill([tone, percent(o.average)]) : pill(["mute", "OCR score not available"]),
+    d.confidence != null ? pill(["info", `Document type ${percent(d.confidence)}`]) : null,
+    o ? h("p", { class: "muted small" },
+      `${o.words.toLocaleString("en-US")} words read · ${o.lowWordPercent}% scored below 80%`,
+      o.pages.length > 1 ? ` · by page: ${o.pages.map((p) => `${p.page}: ${percent(p.confidence)}`).join(", ")}` : "") : null);
 }
 
 function tabState(d) {
@@ -425,7 +529,7 @@ function categoryRow(d) {
   // A file that never opened or could not be processed has nothing to re-read.
   if (!entry?.result?.documents?.length || d.decision === "error") return null;
   return row("Category",
-    h("select", { class: "category", "aria-label": "Document category", "data-key": `category:${d.id}`, disabled: Boolean(entry.rereading), onchange: (e) => readAgain(d, { category: e.target.value }) },
+    h("select", { class: "category", "aria-label": "Document category", "data-key": `category:${d.id}`, disabled: Boolean(entry.rereading) || Boolean(state.decisions[d.id]), onchange: (e) => readAgain(d, { category: e.target.value }) },
       ...(state.status?.categories || []).map((c) => h("option", { value: c.key, selected: c.key === d.category }, c.label))),
     h("span", { class: "muted small" },
       entry.rereading === d.id ? " Reading again…" : d.categorySetByReviewer ? " Changed by reviewer" : " Change if incorrect"),
@@ -472,7 +576,7 @@ function invalidPanel(d) {
       h("span", { class: "grow" }),
       h("button", { class: "btn", type: "button", onclick: () => viewDocument(d.id.split("#")[0]) }, "View original")),
     failed ? h("p", { class: "callout bad" }, d.reasons[0] || "A service failed. Remove the file and upload it again.") : null,
-    h("dl", {}, categoryRow(d)));
+    h("dl", {}, categoryRow(d), d.ocr ? confidenceRow(d) : null));
 }
 
 function documentPanel(d) {
@@ -497,22 +601,29 @@ function documentPanel(d) {
       row("Validation", pill(VALIDATION[d.decision]),
         h("span", { class: "checks" }, ...d.checks.map((c) => h("span", { class: `check ${c.ok ? "good" : "warn"}`, title: c.detail }, `${c.ok ? "✓" : "!"} ${c.name}`)))),
       categoryRow(d),
+      confidenceRow(d),
       row("Used for", categories.length ? h("span", { class: "checks" }, ...categories.map((c) => h("span", { class: "tag" }, c))) : "None"),
       row("Summary", h("p", {}, d.summary)),
       row("Figures", figures.length
         ? h("table", { class: "figures" }, h("tbody", {}, ...figures.map((f) => figureRow(d, f))))
         : h("span", { class: "muted" }, "No qualification figures.")),
-      ageRow(d)),
+      row("Review note", h("textarea", { class: "doc-note", rows: "2", placeholder: "Note for this document (optional)", "aria-label": "Review note for this document", "data-key": `note:${d.id}`, oninput: (e) => (state.notes[d.id] = e.target.value) }, state.notes[d.id] || "")),
+      SHOW_RULES ? ageRow(d) : null),
     d.reasons.length && d.decision !== "accepted" ? h("ul", { class: "reasons" }, ...d.reasons.map((r) => h("li", {}, r))) : null,
     d.warnings.map((w) => h("p", { class: "callout warn" }, w)),
     h("div", { class: "actions" },
+      mine ? pill(mine === "approve" ? ["good", "Verified"] : ["bad", "Rejected"]) : null,
       h("span", { class: "muted" },
-        mine === "approve" ? "Approved" : mine === "reject" ? "Rejected" :
-        d.decision === "accepted" ? "Waiting for your decision" : "Not counted unless approved"),
+        mine ? "Press Edit to change it." :
+        state.figDraft[d.id] ? "Your changes count after you verify." :
+        d.decision === "accepted" ? "Waiting for your decision" : "Not counted unless verified"),
       h("span", { class: "grow" }),
-      h("button", { class: `btn approve${mine === "approve" ? " on" : ""}`, type: "button", "data-key": `approve:${d.id}`, "aria-pressed": String(mine === "approve"), onclick: () => decide(d.id, "approve") },
-        d.decision === "accepted" ? "Approve" : "Approve anyway"),
-      h("button", { class: `btn reject${mine === "reject" ? " on" : ""}`, type: "button", "data-key": `reject:${d.id}`, "aria-pressed": String(mine === "reject"), onclick: () => decide(d.id, "reject") }, "Reject")));
+      mine
+        ? h("button", { class: "btn", type: "button", "data-key": `edit:${d.id}`, onclick: () => reopen(d.id) }, "Edit")
+        : [
+          h("button", { class: "btn approve", type: "button", "data-key": `verify:${d.id}`, onclick: () => decide(d.id, "approve") },
+            d.decision === "accepted" ? "Verify" : "Verify anyway"),
+          h("button", { class: "btn reject", type: "button", "data-key": `reject:${d.id}`, onclick: () => decide(d.id, "reject") }, "Reject")]));
 }
 
 function renderReview() {
@@ -526,31 +637,22 @@ function renderReview() {
       h("h2", {}, "Review documents"),
       h("span", { class: "muted" }, left ? `${left} waiting for your decision` : "All passed documents decided"),
       h("span", { class: "grow" }),
+      pager(docs),
       left > 0 &&
         h("button", { class: "btn", type: "button", onclick: () => {
-          for (const d of waiting()) state.decisions[d.id] = "approve";
+          for (const d of waiting()) { commitDraft(d.id); state.decisions[d.id] = "approve"; }
           caseChanged();
           evaluate();
-        } }, "Approve all that passed")),
+        } }, "Verify all that passed")),
     h("div", { class: "card" },
       h("div", { class: "tabs", role: "tablist" }, ...docs.map((d) => {
         const [tone, mark] = tabState(d);
         return h("button", { class: `tab${d.id === state.tab ? " on" : ""}`, type: "button", role: "tab", "aria-selected": String(d.id === state.tab), "data-key": `tab:${d.id}`, onclick: () => { state.tab = d.id; render(); } },
           h("span", { class: `mark ${tone}` }, mark), h("span", { class: "tab-name" }, d.filename), h("small", {}, d.category === "other" ? d.documentLabel || "Other document" : d.categoryLabel));
       })),
-      documentPanel(docs.find((d) => d.id === state.tab))));
-}
-
-function manualInput(key, label) {
-  const onchange = (e) => { state.manual[key] = e.target.value; caseChanged(); evaluate(); };
-  const attrs = { "aria-label": `Enter ${label}`, "data-key": `manual:${key}`, onchange };
-  const now = state.manual[key] || "";
-  if (key === "medicaidStatus") {
-    return h("select", attrs, ...[["", "Enter manually…"], ["none", "None"], ["pending", "Pending"], ["enrolled", "Enrolled"], ["spend_down", "Spend down"]]
-      .map(([v, t]) => h("option", { value: v, selected: now === v }, t)));
-  }
-  const hint = key === "ltcMonthsRemaining" ? "Number or ongoing" : key === "monthsSinceLargestTransfer" ? "Enter a number or none" : "Enter manually";
-  return h("input", { ...attrs, placeholder: hint, value: now });
+      documentPanel(docs.find((d) => d.id === state.tab)),
+      pager(docs)),
+    pageNav({ to: 1, text: "← Upload" }, { to: 3, text: "Qualification →" }));
 }
 
 function fieldRow(key) {
@@ -566,8 +668,7 @@ function fieldRow(key) {
         h("summary", {}, "View working"),
         h("ul", {},
           ...f.sources.map((s) => h("li", { class: s.counted ? "" : "off" }, workingLine(key, s))),
-          ...f.notes.map((n) => h("li", {}, n)))) : null),
-    h("td", { class: "entry" }, manualInput(key, f.label)));
+          ...f.notes.map((n) => h("li", {}, n)))) : null));
 }
 
 const settledCount = () => Object.values(state.current?.qualification.fields || {}).filter((f) => f.status === "confirmed" || f.status === "manual").length;
@@ -583,12 +684,13 @@ function renderQualification() {
       h("span", { class: "muted" }, left ? "Proposed figures until the passed documents are decided" : "Based on your decisions"),
       h("span", { class: "grow" }),
       h("div", { class: "meter", role: "img", "aria-label": `${done} of 10 fields settled` },
-        h("div", { class: "bar" }, h("i", { style: `width:${done * 10}%` })), h("b", {}, `${done}/10`))),
+        h("div", { class: "bar" }, h("i", { style: `width:${done * 10}%` })), h("b", {}, `${done}/10`)),
+      h("button", { class: "btn", type: "button", "data-key": "back:2", onclick: () => goTo(2) }, "← Review documents")),
     h("div", { class: "card table-wrap" },
       h("table", { class: "fields" },
-        h("thead", {}, h("tr", {}, ...["Field", "Value", "Status", "Details", "Manual entry"].map((t) => h("th", { scope: "col" }, t)))),
+        h("thead", {}, h("tr", {}, ...["Field", "Value", "Status", "Details"].map((t) => h("th", { scope: "col" }, t)))),
         ...GROUPS.map(([name, keys]) => h("tbody", {},
-          h("tr", { class: "group" }, h("th", { colspan: "5", scope: "colgroup" }, name)),
+          h("tr", { class: "group" }, h("th", { colspan: "4", scope: "colgroup" }, name)),
           ...keys.map(fieldRow))))));
 }
 
@@ -644,8 +746,8 @@ function renderDecision() {
   const blank = state.current.qualification.unresolved;
   const errors = state.current.overview.errors;
   const blocked = busy() ? "Wait until every file has been processed." :
-    left ? "Approve or reject the passed documents first." :
-    !anyApproved() ? "Approve at least one document." : null;
+    left ? "Verify or reject the passed documents first." :
+    !anyApproved() ? "Verify at least one document." : null;
 
   if (state.final) {
     const ok = state.final.status === "approved";
@@ -659,7 +761,7 @@ function renderDecision() {
 
   root.replaceChildren(h("div", { class: "card decision" },
     h("h2", {}, "Final decision"),
-    rulesBlock(),
+    SHOW_RULES ? rulesBlock() : null,
     h("p", { class: "statement" }, "By approving, you confirm these figures can be used for the financial assessment."),
     errors ? h("p", { class: "callout warn" }, `${errors} file${errors === 1 ? "" : "s"} could not be processed. Remove and upload again if needed.`) : null,
     blank.length ? h("p", { class: "callout warn" }, `${blank.length} unconfirmed field${blank.length === 1 ? "" : "s"} will be left blank.`) : null,
@@ -672,10 +774,11 @@ function renderDecision() {
 }
 
 function renderSteps() {
-  const docs = state.current?.documents.length;
-  const at = state.final ? 4 : !state.files.length || busy() || !docs ? 0 : waiting().length || !anyApproved() ? 1 : 3;
+  const at = state.page - 1;
   [...$("#steps").children].forEach((li, i) => {
-    li.className = i < at ? "done" : i === at ? "now" : "";
+    li.className = i < at || (state.final && i === 2) ? "done" : i === at ? "now" : "";
+    li.classList.toggle("link", i !== at && (i === 0 || ready()));
+    li.tabIndex = i !== at && (i === 0 || ready()) ? 0 : -1;
     if (i === at) li.setAttribute("aria-current", "step");
     else li.removeAttribute("aria-current");
   });
@@ -684,8 +787,13 @@ function renderSteps() {
 function render() {
   const key = document.activeElement?.getAttribute?.("data-key");
   const y = window.scrollY;
+  if (!state.files.length) state.page = 1;
+  $("#page1").hidden = state.page !== 1;
+  $("#review").hidden = state.page !== 2;
+  $("#qualification").hidden = $("#decision").hidden = state.page !== 3;
   renderQueue();
   renderSteps();
+  $("#nav1").replaceChildren(...(state.page === 1 && state.files.length ? [pageNav(null, { to: 2, text: "Review documents →" }).lastChild] : []));
   renderReview();
   renderQualification();
   renderDecision();
@@ -695,6 +803,8 @@ function render() {
 }
 
 /* ───────────────────────── boot ───────────────────────── */
+
+const warnLeaving = (e) => state.files.length && e.preventDefault();
 
 async function boot() {
   state.rules = defaultRules();
@@ -712,13 +822,65 @@ async function boot() {
   // A file dropped beside the box must not navigate away and lose the case.
   for (const type of ["dragover", "drop"]) window.addEventListener(type, (e) => e.preventDefault());
 
+  [...$("#steps").children].forEach((li, i) => {
+    const open = () => li.classList.contains("link") && goTo(i + 1);
+    li.addEventListener("click", open);
+    li.addEventListener("keydown", (e) => e.key === "Enter" && open());
+  });
   $("#sample").addEventListener("change", (e) => { addSample(e.target.value); e.target.value = ""; });
   $("#viewerClose").addEventListener("click", () => $("#viewer").close());
   $("#viewer").addEventListener("close", () => $("#viewerBody").replaceChildren());
-  window.addEventListener("beforeunload", (e) => state.files.length && e.preventDefault());
+  window.addEventListener("beforeunload", warnLeaving);
   render();
 
+  $("#loginForm").addEventListener("submit", signIn);
+  $("#logout").addEventListener("click", async () => {
+    await fetch("/api/logout", { method: "POST" }).catch(() => {});
+    window.onbeforeunload = null;
+    window.removeEventListener("beforeunload", warnLeaving);
+    location.reload();
+  });
+  const session = await fetch("/api/session").then((r) => r.json()).catch(() => ({ loginRequired: false, signedIn: true }));
+  state.login = session;
+  if (session.loginRequired && !session.signedIn) return showLogin(session.configured ? "" : "Login is not set up yet. Ask the administrator to set the username and password.");
+  loadStatus();
+}
+
+function showLogin(message) {
+  document.body.classList.add("locked");
+  $("#login").hidden = false;
+  $("#logout").hidden = true;
+  const p = $("#loginProblem");
+  p.hidden = !message;
+  p.textContent = message || "";
+  $("#loginUser").focus();
+}
+
+async function signIn(e) {
+  e.preventDefault();
+  const p = $("#loginProblem");
+  p.hidden = true;
+  $("#loginGo").disabled = true;
+  try {
+    const res = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: $("#loginUser").value, password: $("#loginPass").value }) });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json.error || "Could not sign in.");
+    $("#loginPass").value = "";
+    document.body.classList.remove("locked");
+    $("#login").hidden = true;
+    state.login = { loginRequired: true, signedIn: true };
+    if (!state.status) await loadStatus();
+    else $("#logout").hidden = false;
+  } catch (err) {
+    p.textContent = err.message;
+    p.hidden = false;
+  }
+  $("#loginGo").disabled = false;
+}
+
+async function loadStatus() {
   const service = $("#service");
+  $("#logout").hidden = !state.login?.loginRequired;
   try {
     state.status = await (await fetch("/api/status")).json();
     const ready = state.status.ready.azure && state.status.ready.openai;
