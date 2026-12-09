@@ -29,6 +29,7 @@ const state = {
   decisions: {}, // documentId -> "approve" (shown as Verified) | "reject"
   notes: {}, // documentId -> reviewer's note
   figDraft: {}, // documentId -> { ref: value | null } typed but not verified yet
+  used: new Set(), // field keys the reviewer brought into the financials
   page: 1, // 1 upload, 2 review documents, 3 qualification and decision
   rules: null, // the settings the figures were calculated with
   draft: null, // settings being edited, applied by "Re-analyze"
@@ -217,6 +218,7 @@ function removeFile(id) {
 /** Anything that can change a figure withdraws an earlier final decision. */
 function caseChanged() {
   state.final = null;
+  state.used = new Set(); // figures are chosen again after a change
 }
 
 function today() {
@@ -307,10 +309,11 @@ const anyApproved = () => decidable().some((d) => state.decisions[d.id] === "app
 
 /* ───────────────────────── rendering ───────────────────────── */
 
-const ready = () => !busy() && Boolean(state.base?.documents.length);
+/** Review opens as soon as one file is done. The financials wait until every file is processed. */
+const ready = (page = 2) => Boolean(state.base?.documents.length) && (page < 3 || !busy());
 
 function goTo(page) {
-  if (page > 1 && !ready()) return;
+  if (page > 1 && !ready(page)) return;
   state.page = page;
   render();
   window.scrollTo(0, 0);
@@ -321,7 +324,7 @@ function pageNav(back, next) {
   return h("div", { class: "page-nav" },
     back ? h("button", { class: "btn", type: "button", "data-key": `back:${back.to}`, onclick: () => goTo(back.to) }, back.text) : null,
     h("span", { class: "grow" }),
-    next ? h("button", { class: "btn primary", type: "button", "data-key": `next:${next.to}`, disabled: !ready(), onclick: () => goTo(next.to) }, next.text) : null);
+    next ? h("button", { class: "btn primary", type: "button", "data-key": `next:${next.to}`, disabled: !ready(next.to), onclick: () => goTo(next.to) }, next.text) : null);
 }
 
 /** Arrows to move between the documents on page 2. */
@@ -355,13 +358,23 @@ function fileOcr(f) {
 
 const ocrTone = (v) => (v >= 0.9 ? "good" : v >= 0.8 ? "warn" : "bad");
 
+/** Open the review page at this file's first document. */
+function openFile(fileId) {
+  const doc = state.base?.documents.find((d) => d.id.startsWith(`${fileId}#`));
+  if (!doc || !ready(2)) return;
+  state.tab = doc.id;
+  goTo(2);
+}
+
 function renderQueue() {
   $("#queue").replaceChildren(...state.files.map((f) => {
     const done = Boolean(f.result);
     const [tag, tone] = done ? fileTag(f) : [STAGE_TEXT[f.stage] || "Working", ""];
     return h("li", { class: tone },
       h("div", { class: "queue-row" },
-        h("span", { class: "queue-name", title: f.name }, f.name),
+        done && state.base?.documents.some((d) => d.id.startsWith(`${f.id}#`))
+          ? h("button", { class: "queue-name link-name", type: "button", title: "Open this document in the review", "data-key": `open:${f.id}`, onclick: () => openFile(f.id) }, f.name)
+          : h("span", { class: "queue-name", title: f.name }, f.name),
         done && fileOcr(f) !== null ? h("span", { class: `pill ${ocrTone(fileOcr(f))}`, title: "OCR accuracy: how confidently the text was read" }, `OCR ${percent(fileOcr(f))}`) : null,
         h("span", { class: "queue-stage" }, tag),
         h("button", { class: "icon-btn", type: "button", "aria-label": `Remove ${f.name}`, title: "Remove", onclick: () => removeFile(f.id) }, "×")),
@@ -632,10 +645,11 @@ function renderReview() {
   if (!docs.length) return root.replaceChildren();
   if (!docs.some((d) => d.id === state.tab)) state.tab = (waiting()[0] || docs[0]).id;
   const left = waiting().length;
+  const more = state.files.filter((f) => !f.result).length;
   root.replaceChildren(
     h("div", { class: "section-head" },
       h("h2", {}, "Review documents"),
-      h("span", { class: "muted" }, left ? `${left} waiting for your decision` : "All passed documents decided"),
+      h("span", { class: "muted" }, [left ? `${left} waiting for your decision` : "All passed documents decided", more && ` · ${more} more file${more === 1 ? "" : "s"} still processing`].filter(Boolean).join("")),
       h("span", { class: "grow" }),
       pager(docs),
       left > 0 &&
@@ -652,45 +666,78 @@ function renderReview() {
       })),
       documentPanel(docs.find((d) => d.id === state.tab)),
       pager(docs)),
-    pageNav({ to: 1, text: "← Upload" }, { to: 3, text: "Qualification →" }));
+    pageNav({ to: 1, text: "← Upload" }, { to: 3, text: "Financials →" }));
+}
+
+/** A figure is only part of the financials once the reviewer presses Use. */
+const used = (key) => state.used.has(key);
+
+/** Fields that have a value taken from documents the reviewer verified. */
+function verifiedSuggestions() {
+  const out = [];
+  for (const [, keys] of GROUPS) {
+    for (const key of keys) {
+      const f = state.current.qualification.fields[key];
+      if (f.value === null || f.value === undefined) continue;
+      const files = [...new Set(f.sources.filter((s) => s.counted && state.decisions[s.documentId] === "approve").map((s) => s.filename))];
+      if (files.length) out.push({ key, label: f.label, value: f.value, files });
+    }
+  }
+  return out;
+}
+
+function setUsed(keys, on) {
+  for (const k of keys) (on ? state.used.add(k) : state.used.delete(k));
+  render();
+}
+
+/** "From verified documents": the values to bring into the financials. */
+function verifiedBox() {
+  const items = verifiedSuggestions();
+  if (!items.length) return null;
+  const open = items.filter((i) => !used(i.key));
+  return h("div", { class: "verified-box" },
+    h("p", { class: "verified-head" }, h("b", {}, "✓ From verified documents"), " these figures come from documents you verified"),
+    ...items.map((i) => h("div", { class: "verified-row" },
+      h("span", { class: "verified-label" }, i.label),
+      h("b", { class: "verified-value" }, shown(i.key, i.value)),
+      h("span", { class: "verified-file", title: i.files.join(", ") }, i.files.join(", ")),
+      used(i.key)
+        ? h("button", { class: "btn done", type: "button", "data-key": `use:${i.key}`, title: "Press to take it out again", onclick: () => setUsed([i.key], false) }, "✓ Used")
+        : h("button", { class: "btn", type: "button", "data-key": `use:${i.key}`, onclick: () => setUsed([i.key], true) }, "Use this"))),
+    open.length ? h("button", { class: "btn", type: "button", "data-key": "use:all", onclick: () => setUsed(open.map((i) => i.key), true) }, `Use all ${open.length}`) : null);
 }
 
 function fieldRow(key) {
   const f = state.current.qualification.fields[key];
-  const proof = state.status?.fields.find((x) => x.key === key)?.proof;
-  return h("tr", { class: FIELD[f.status][0] },
+  const on = used(key) && f.value !== null;
+  const hasValue = f.value !== null && f.value !== undefined;
+  return h("tr", { class: on ? FIELD[f.status][0] : "" },
     h("th", { scope: "row" }, f.label),
-    h("td", { class: `value${f.value === null ? " none" : ""}` }, shown(key, f.value)),
-    h("td", {}, pill(FIELD[f.status])),
-    h("td", { class: "how" },
-      f.status === "not_found" ? h("span", { class: "muted small" }, `Needs: ${proof}`) : null,
-      (f.sources.length || f.notes.length) ? h("details", remember(`why:${key}`),
-        h("summary", {}, "View working"),
-        h("ul", {},
-          ...f.sources.map((s) => h("li", { class: s.counted ? "" : "off" }, workingLine(key, s))),
-          ...f.notes.map((n) => h("li", {}, n)))) : null));
+    h("td", { class: `value${on ? "" : " none"}` }, on ? shown(key, f.value) : "—"),
+    h("td", {}, pill(on ? FIELD[f.status] : hasValue ? ["mute", "Not used yet"] : FIELD[f.status])));
 }
 
-const settledCount = () => Object.values(state.current?.qualification.fields || {}).filter((f) => f.status === "confirmed" || f.status === "manual").length;
+const settledCount = () => Object.entries(state.current?.qualification.fields || {}).filter(([key, f]) => used(key) && f.value !== null).length;
 
 function renderQualification() {
   const root = $("#qualification");
   if (!state.current?.documents.length) return root.replaceChildren();
   const done = settledCount();
-  const left = waiting().length;
   root.replaceChildren(
     h("div", { class: "section-head" },
-      h("h2", {}, "Qualification fields"),
-      h("span", { class: "muted" }, left ? "Proposed figures until the passed documents are decided" : "Based on your decisions"),
+      h("h2", {}, "Financials"),
+      h("span", { class: "muted" }, "Use the figures from verified documents"),
       h("span", { class: "grow" }),
-      h("div", { class: "meter", role: "img", "aria-label": `${done} of 10 fields settled` },
+      h("div", { class: "meter", role: "img", "aria-label": `${done} of 10 fields filled` },
         h("div", { class: "bar" }, h("i", { style: `width:${done * 10}%` })), h("b", {}, `${done}/10`)),
       h("button", { class: "btn", type: "button", "data-key": "back:2", onclick: () => goTo(2) }, "← Review documents")),
+    verifiedBox(),
     h("div", { class: "card table-wrap" },
       h("table", { class: "fields" },
-        h("thead", {}, h("tr", {}, ...["Field", "Value", "Status", "Details"].map((t) => h("th", { scope: "col" }, t)))),
+        h("thead", {}, h("tr", {}, ...["Field", "Value", "Status"].map((t) => h("th", { scope: "col" }, t)))),
         ...GROUPS.map(([name, keys]) => h("tbody", {},
-          h("tr", { class: "group" }, h("th", { colspan: "4", scope: "colgroup" }, name)),
+          h("tr", { class: "group" }, h("th", { colspan: "3", scope: "colgroup" }, name)),
           ...keys.map(fieldRow))))));
 }
 
@@ -743,7 +790,7 @@ function renderDecision() {
   const root = $("#decision");
   if (!state.current?.documents.length) return root.replaceChildren();
   const left = waiting().length;
-  const blank = state.current.qualification.unresolved;
+  const blank = Object.keys(state.current.qualification.fields).filter((k) => !used(k) || state.current.qualification.fields[k].value === null);
   const errors = state.current.overview.errors;
   const blocked = busy() ? "Wait until every file has been processed." :
     left ? "Verify or reject the passed documents first." :
@@ -777,8 +824,8 @@ function renderSteps() {
   const at = state.page - 1;
   [...$("#steps").children].forEach((li, i) => {
     li.className = i < at || (state.final && i === 2) ? "done" : i === at ? "now" : "";
-    li.classList.toggle("link", i !== at && (i === 0 || ready()));
-    li.tabIndex = i !== at && (i === 0 || ready()) ? 0 : -1;
+    li.classList.toggle("link", i !== at && (i === 0 || ready(i + 1)));
+    li.tabIndex = i !== at && (i === 0 || ready(i + 1)) ? 0 : -1;
     if (i === at) li.setAttribute("aria-current", "step");
     else li.removeAttribute("aria-current");
   });

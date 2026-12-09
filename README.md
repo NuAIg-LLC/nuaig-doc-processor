@@ -1,6 +1,6 @@
 # Nuaig Doc Processor v4
 
-Three pages: **1 Upload → 2 Review documents → 3 Qualification fields and the final decision**.
+Three pages: **1 Upload → 2 Review documents → 3 Financials and the final decision**.
 Use the buttons or the steps bar to move between pages, and the ← → arrows to move between documents.
 Needs Node.js 24, an Azure Document Intelligence resource and an OpenAI API key.
 Runs on **http://localhost:5003**.
