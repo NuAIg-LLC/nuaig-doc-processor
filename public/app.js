@@ -72,6 +72,8 @@ function newHousehold(fields) {
     current: null, // with the reviewer's decisions and entries
     verifiedAt: null,
     tab: null, // the document open in the review
+    reviewScreen: "list", // list | detail: the review has two screens
+    reviewFilter: { q: "", type: "", sort: "oldest", show: "waiting" },
     error: null,
     evalSeq: 0,
     queue: Promise.resolve(),
@@ -964,7 +966,10 @@ function renderOverview() {
             blank: "Every document has been confirmed.",
             onopen: () => {
               const c = rows.find((x) => waitingDocs(x).length);
-              if (c) openHousehold(c.id, "review");
+              if (c) {
+                c.reviewScreen = "list";
+                openHousehold(c.id, "review");
+              }
             },
           }),
           Queue({
@@ -1319,6 +1324,7 @@ function openAtFile(c, fileId) {
   const doc = c.base?.documents.find((d) => d.id.startsWith(`${fileId}#`));
   if (!doc) return;
   c.tab = doc.id;
+  c.reviewScreen = "detail"; // a named file goes straight to its review
   go("review");
 }
 
@@ -1457,7 +1463,7 @@ function renderDocuments(c) {
           : "Statements, returns and policies supporting this household's figures."
         : "Statements, returns and policies supporting this household's figures.",
       actions: left
-        ? h("button", { type: "button", class: BTN_PRIMARY, onclick: () => go("review") }, "Confirm figures")
+        ? h("button", { type: "button", class: BTN_PRIMARY, onclick: () => { c.tab = (waitingDocs(c)[0] || reviewable(c)[0]).id; c.reviewScreen = "detail"; go("review"); } }, "Confirm figures")
         : null,
     },
     dropzone,
@@ -1706,6 +1712,236 @@ function docMark(c, d) {
   return VALIDATION[d.decision] || ["neutral", "Unknown"];
 }
 
+/* ───────────── review, screen one: the documents waiting for you ───────────── */
+
+const ICON_INBOX =
+  '<svg viewBox="0 0 24 24" class="h-[14px] w-[14px]" aria-hidden="true" fill="none"><path d="M4 13l2.2-7a1.5 1.5 0 0 1 1.4-1h8.8a1.5 1.5 0 0 1 1.4 1L20 13v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18v-5zm0 0h4.5l1 2.5h5l1-2.5H20" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>';
+const ICON_DOC =
+  '<svg viewBox="0 0 24 24" class="h-[18px] w-[18px]" aria-hidden="true" fill="none"><path d="M7 3.5h6.5L18 8v11.5a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M13 3.5V8h4.5M9 12.5h6M9 16h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const ICON_WARN =
+  '<svg viewBox="0 0 24 24" class="h-[11px] w-[11px] shrink-0" aria-hidden="true" fill="none"><path d="M12 4.2 21 19.5H3L12 4.2z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v4.2M12 17v.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+const ICON_CHEVRON =
+  '<svg viewBox="0 0 12 12" class="h-3 w-3" aria-hidden="true" fill="none"><path d="M4 1.5 8.5 6 4 10.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+/** A fixed icon from the strings above. Never built from document text. */
+function icon(markup, className) {
+  const span = h("span", { class: className || "inline-flex shrink-0" });
+  span.innerHTML = markup;
+  return span;
+}
+
+function ago(iso) {
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (!Number.isFinite(s)) return "";
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+
+/** What a reviewer should be told about a document: its own status, not the file's. */
+function reviewState(c, d) {
+  const mine = c.decisions[d.id];
+  if (mine === "approve") return { key: "verified", chip: ["good", "Verified"] };
+  if (mine === "reject") return { key: "rejected", chip: ["bad", "Rejected"] };
+  return { key: "waiting", chip: ["warn", "Needs review"] };
+}
+
+const confidenceLabel = (v) => (v >= 0.9 ? ["High", "good"] : v >= 0.8 ? ["Medium", "warn"] : ["Low", "bad"]);
+const BAR_TONE = { good: "bg-[var(--sp-good)]", warn: "bg-[var(--sp-warn)]", bad: "bg-[var(--sp-bad)]" };
+const TEXT_TONE = { good: "text-[var(--sp-good)]", warn: "text-[var(--sp-warn)]", bad: "text-[var(--sp-bad)]" };
+
+function kindName(d) {
+  return d.category === "other" ? d.documentLabel || "Other document" : d.categoryLabel;
+}
+
+function reviewList(c, docs) {
+  const f = c.reviewFilter;
+  const entryOf = (d) => c.files.find((x) => x.id === d.id.split("#")[0]);
+  const stamp = (d) => new Date(entryOf(d)?.at || 0).getTime();
+  const accuracy = (d) => d.ocr?.average ?? null;
+  const reasonsOf = (d) => (d.decision === "accepted" ? [] : [...(d.reasons || []), ...(d.warnings || [])]);
+
+  const waiting = docs.filter((d) => d.extractedFields && reviewState(c, d).key === "waiting");
+  // Every document type is offered, whether or not a document of that type is here yet.
+  const types = state.status?.categories?.length
+    ? state.status.categories.map((x) => [x.key, x.label])
+    : [...new Map(docs.map((d) => [d.category, kindName(d)])).entries()];
+
+  const matches = (d) => {
+    const st = reviewState(c, d).key;
+    if (f.show === "waiting" && !(d.extractedFields && st === "waiting")) return false;
+    if (f.show !== "waiting" && f.show !== "all" && (!d.extractedFields || st !== f.show)) return false;
+    if (f.type && d.category !== f.type) return false;
+    const q = f.q.trim().toLowerCase();
+    if (q && ![d.filename, kindName(d), ...reasonsOf(d)].join(" ").toLowerCase().includes(q)) return false;
+    return true;
+  };
+  const order = {
+    oldest: (a, b) => stamp(a) - stamp(b),
+    newest: (a, b) => stamp(b) - stamp(a),
+    lowest: (a, b) => (accuracy(a) ?? 2) - (accuracy(b) ?? 2),
+    highest: (a, b) => (accuracy(b) ?? -1) - (accuracy(a) ?? -1),
+    name: (a, b) => a.filename.localeCompare(b.filename),
+  }[f.sort];
+
+  const open = (d) => {
+    c.tab = d.id;
+    c.reviewScreen = "detail";
+    render();
+    $("#scroll")?.scrollTo(0, 0);
+  };
+
+  const row = (d) => {
+    const { chip } = reviewState(c, d);
+    const acc = accuracy(d);
+    const [level, tone] = acc === null ? [null, null] : confidenceLabel(acc);
+    const reasons = reasonsOf(d);
+    return h(
+      "button",
+      {
+        type: "button",
+        "data-key": `open:${d.id}`,
+        onclick: () => open(d),
+        class:
+          "flex w-full flex-wrap items-center gap-3.5 rounded-[13px] border border-[var(--sp-line)] bg-[var(--sp-canvas)] px-4 py-3.5 text-left transition-colors duration-150 hover:border-[var(--sp-ink-4)] hover:bg-[var(--sp-field)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--sp-accent)]",
+      },
+      icon(ICON_DOC, "grid h-10 w-10 shrink-0 place-items-center rounded-[11px] border border-[var(--sp-line)] bg-[var(--sp-raise)] text-[var(--sp-ink-3)]"),
+      h(
+        "div",
+        { class: "min-w-0 flex-1" },
+        h(
+          "div",
+          { class: "flex flex-wrap items-center gap-2" },
+          h("span", { class: "break-all text-[14px] font-extrabold tracking-[-0.01em]" }, d.filename),
+          d.extractedFields ? null : Chip(VALIDATION[d.decision] || ["neutral", "Unknown"]),
+        ),
+        h(
+          "p",
+          { class: "mt-1 text-[12.5px] text-[var(--sp-ink-3)]" },
+          h("span", { class: "font-semibold text-[var(--sp-ink)]" }, c.fullName),
+          ` · ${kindName(d)}`,
+          entryOf(d)?.at ? ` · ${ago(entryOf(d).at)}` : "",
+        ),
+        reasons.length
+          ? h(
+              "div",
+              { class: "mt-2 flex flex-wrap gap-1.5" },
+              ...reasons.map((r) =>
+                h(
+                  "span",
+                  { class: "inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--sp-warn-line)] bg-[var(--sp-warn-soft)] px-2.5 py-[3px] text-[11.5px] font-semibold text-[var(--sp-warn)]" },
+                  icon(ICON_WARN),
+                  h("span", { class: "min-w-0" }, r),
+                ),
+              ),
+            )
+          : null,
+      ),
+      h(
+        "div",
+        { class: "ml-auto flex items-center gap-3.5" },
+        acc === null
+          ? h("span", { class: "text-[11.5px] text-[var(--sp-ink-4)]" }, "No accuracy score")
+          : h(
+              "div",
+              { class: "flex items-center gap-2.5", title: "Extraction accuracy: how well the document was read" },
+              h("div", { class: "h-1.5 w-28 overflow-hidden rounded-full bg-[var(--sp-mint-track)]" }, h("div", { class: `h-full rounded-full ${BAR_TONE[tone]}`, style: `width:${Math.round(acc * 100)}%` })),
+              h(
+                "div",
+                { class: "w-10 text-center leading-tight" },
+                h("p", { class: `text-[13px] font-extrabold tabular-nums ${TEXT_TONE[tone]}` }, `${Math.round(acc * 100)}%`),
+                h("p", { class: "text-[10.5px] font-semibold text-[var(--sp-ink-3)]" }, level),
+              ),
+            ),
+        d.extractedFields ? Chip(chip) : null,
+        icon(ICON_CHEVRON, "inline-flex text-[var(--sp-ink-4)]"),
+      ),
+    );
+  };
+
+  const rowsBox = h("div", { class: "mt-3 grid gap-2.5", "aria-live": "polite" });
+  const count = h("p", { class: "mt-4 text-[13px] text-[var(--sp-ink-3)]" });
+  const paint = () => {
+    const shownDocs = docs.filter(matches).sort(order);
+    count.textContent = `Showing ${shownDocs.length} of ${docs.length} document${docs.length === 1 ? "" : "s"}`;
+    rowsBox.replaceChildren(
+      ...(shownDocs.length
+        ? shownDocs.map(row)
+        : [
+            Empty(
+              f.show === "waiting" && !waiting.length ? "Nothing is waiting for you" : "No documents match",
+              f.show === "waiting" && !waiting.length
+                ? "Every document has been decided. Choose All documents to see them again."
+                : "Try a different search, document type or status.",
+            ),
+          ]),
+    );
+  };
+
+  const field = (label, control) =>
+    h("label", { class: "grid gap-1.5" }, h("span", { class: "text-[12.5px] font-bold text-[var(--sp-ink)]" }, label), control);
+  const select = (key, options) =>
+    h(
+      "select",
+      {
+        class: INPUT,
+        "data-key": `filter:${key}`,
+        onchange: (e) => {
+          f[key] = e.target.value;
+          paint();
+        },
+      },
+      ...options.map(([value, text]) => h("option", { value, selected: f[key] === value }, text)),
+    );
+
+  paint();
+  const left = waiting.length;
+  return Screen(
+    {
+      eyebrow: c.fullName,
+      title: "Document review",
+      description: "Open a document to check what was read from it, then verify or reject it.",
+      actions: h("button", { type: "button", class: BTN_QUIET, onclick: () => go("documents") }, "Back to documents"),
+    },
+    Panel(
+      {
+        title: "Waiting for you",
+        description: `${left} document${left === 1 ? "" : "s"} waiting · ${docs.length} in ${c.fullName}`,
+        actions: h(
+          "span",
+          { class: "inline-flex items-center gap-1.5 rounded-full border border-[var(--sp-line)] bg-[var(--sp-raise)] px-3 py-1.5 text-[12.5px] font-bold text-[var(--sp-ink-2)]", title: "Waiting for you" },
+          icon(ICON_INBOX),
+          left,
+        ),
+      },
+      h(
+        "div",
+        { class: "grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]" },
+        field(
+          "Find a document",
+          h("input", {
+            class: INPUT,
+            type: "search",
+            value: f.q,
+            placeholder: "Filename, kind or review reason…",
+            "data-key": "filter:q",
+            oninput: (e) => {
+              f.q = e.target.value;
+              paint();
+            },
+          }),
+        ),
+        field("Document type", select("type", [["", "All document types"], ...types])),
+        field("Show", select("show", [["waiting", "Waiting for you"], ["verified", "Verified"], ["rejected", "Rejected"], ["all", "All documents"]])),
+        field("Sort by", select("sort", [["oldest", "Oldest upload first"], ["newest", "Newest upload first"], ["lowest", "Lowest accuracy first"], ["highest", "Highest accuracy first"], ["name", "File name A to Z"]])),
+      ),
+      count,
+      rowsBox,
+    ),
+  );
+}
+
 function renderReview(c) {
   const docs = c.base?.documents || [];
   if (!docs.length) {
@@ -1724,6 +1960,8 @@ function renderReview(c) {
       ),
     );
   }
+
+  if (c.reviewScreen !== "detail") return reviewList(c, docs);
 
   if (!docs.some((d) => d.id === c.tab)) c.tab = (waitingDocs(c)[0] || docs[0]).id;
   const selected = docs.find((d) => d.id === c.tab);
@@ -1808,24 +2046,7 @@ function renderReview(c) {
         more ? ` ${more} more still being read.` : "",
       ].join(""),
       actions: [
-        left > 1
-          ? h(
-              "button",
-              {
-                type: "button",
-                class: BTN_QUIET,
-                onclick: () => {
-                  for (const d of waitingDocs(c)) {
-                    commitDraft(c, d.id);
-                    c.decisions[d.id] = "approve";
-                  }
-                  caseChanged(c);
-                  evaluate(c);
-                },
-              },
-              "Confirm all that passed",
-            )
-          : null,
+        h("button", { type: "button", class: BTN_QUIET, "data-key": "review:list", onclick: () => { c.reviewScreen = "list"; render(); $("#scroll")?.scrollTo(0, 0); } }, "← All documents"),
         h("button", { type: "button", class: BTN_QUIET, onclick: () => go("documents") }, "Back to documents"),
       ],
     },
@@ -1864,6 +2085,27 @@ function renderReview(c) {
       ),
       sidePane(c, selected),
     ),
+  );
+}
+
+/** How well the document was read: the score, how many words, and the weakest page. Always shown. */
+function extractionAccuracy(d) {
+  const o = d.ocr;
+  const tone = !o ? "neutral" : o.average >= 0.9 ? "good" : o.average >= 0.8 ? "warn" : "bad";
+  return h(
+    "div",
+    { class: "mb-3 flex flex-wrap items-center gap-2" },
+    h("span", { class: "font-mono text-[9.5px] font-semibold tracking-[0.12em] text-[var(--sp-ink-3)] uppercase" }, "Extraction accuracy"),
+    Chip([tone, o ? percent(o.average) : "Not available"]),
+    o
+      ? h(
+          "span",
+          { class: "text-[11.5px] leading-relaxed text-[var(--sp-ink-3)]" },
+          `${o.words.toLocaleString("en-US")} words read · ${o.lowWordPercent}% scored below 80%${
+            o.pages.length > 1 ? ` · by page: ${o.pages.map((p) => `${p.page}: ${percent(p.confidence)}`).join(", ")}` : ""
+          }`,
+        )
+      : null,
   );
 }
 
@@ -1919,6 +2161,7 @@ function documentBody(c, d) {
         ),
       ),
     ),
+    extractionAccuracy(d),
     d.summary ? h("p", { class: "mb-3 text-[12.5px] leading-relaxed text-[var(--sp-ink-2)]" }, d.summary) : null,
     covers.length
       ? h(
@@ -1956,9 +2199,9 @@ function documentBody(c, d) {
           : h(
               "button",
               { type: "button", class: BTN_PRIMARY, "data-key": `verify:${d.id}`, onclick: () => decide(c, d.id, "approve") },
-              d.decision === "accepted" ? "Confirm this document" : "Confirm it anyway",
+              d.decision === "accepted" ? "Verify" : "Verify anyway",
             ),
-        mine ? null : h("button", { type: "button", class: BTN_QUIET, "data-key": `reject:${d.id}`, onclick: () => decide(c, d.id, "reject") }, "Reject it"),
+        mine ? null : h("button", { type: "button", class: BTN_QUIET, "data-key": `reject:${d.id}`, onclick: () => decide(c, d.id, "reject") }, "Reject"),
       ),
     ),
   ];
@@ -1982,7 +2225,7 @@ function sidePane(c, d) {
       Fact("Added", formatDate(entry?.at)),
       Fact("Dated", d.documentDate || "Not stated"),
       Fact(
-        "OCR accuracy",
+        "Extraction accuracy",
         o
           ? `${percent(o.average)} · ${o.words.toLocaleString("en-US")} words · ${o.lowWordPercent}% below 80%`
           : "Not available",
@@ -2486,7 +2729,10 @@ function renderRail() {
             : enabled
               ? "nav-item flex w-full items-center gap-2 rounded-[9px] px-3 text-left text-[13px] transition-colors duration-150 font-semibold text-[var(--sp-ink-2)] hover:bg-[var(--sp-raise)] hover:text-[var(--sp-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--sp-accent)]"
               : "nav-item flex w-full items-center gap-2 rounded-[9px] px-3 text-left text-[13px] font-semibold text-[var(--sp-ink-4)]",
-        onclick: () => go(view),
+        onclick: () => {
+          if (view === "review" && c) c.reviewScreen = "list"; // the list comes first
+          go(view);
+        },
       },
       h("span", { class: "truncate" }, label),
       count
