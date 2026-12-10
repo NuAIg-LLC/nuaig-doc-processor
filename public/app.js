@@ -46,6 +46,8 @@ const state = {
   menu: false, // the user menu, top right
   flash: null, // { tone, text } — an upload refused, a sample already added
   seq: 0,
+  reviewFilter: { q: "", type: "", sort: "oldest", show: "waiting" }, // the review home, across every resident
+  queueHidden: false, // the document list beside a review
 };
 
 /**
@@ -73,7 +75,6 @@ function newHousehold(fields) {
     verifiedAt: null,
     tab: null, // the document open in the review
     reviewScreen: "list", // list | detail: the review has two screens
-    reviewFilter: { q: "", type: "", sort: "oldest", show: "waiting" },
     error: null,
     evalSeq: 0,
     queue: Promise.resolve(),
@@ -261,7 +262,7 @@ function Screen({ eyebrow, title, description, actions }, ...children) {
 }
 
 /** A bordered block. Everything that is not a bare table lives in one. */
-function Panel({ title, description, actions, padded = true }, ...children) {
+function Panel({ title, description, actions, lead, padded = true }, ...children) {
   return h(
     "section",
     { class: "overflow-hidden rounded-[13px] border border-[var(--sp-line)] bg-[var(--sp-canvas)]" },
@@ -271,9 +272,14 @@ function Panel({ title, description, actions, padded = true }, ...children) {
           { class: "flex flex-wrap items-center justify-between gap-3 border-b border-[var(--sp-line-soft)] px-4 py-3" },
           h(
             "div",
-            { class: "min-w-0" },
-            h("h2", { class: "text-[13px] font-bold" }, title),
-            description ? h("p", { class: "mt-0.5 text-[11.5px] text-[var(--sp-ink-3)]" }, description) : null,
+            { class: "flex min-w-0 items-center gap-2.5" },
+            lead || null,
+            h(
+              "div",
+              { class: "min-w-0" },
+              h("h2", { class: "text-[13px] font-bold" }, title),
+              description ? h("p", { class: "mt-0.5 text-[11.5px] text-[var(--sp-ink-3)]" }, description) : null,
+            ),
           ),
           actions || null,
         )
@@ -1462,9 +1468,11 @@ function renderDocuments(c) {
           ? `${left} of ${reviewable(c).length} still need a person to confirm what was read from them.`
           : "Statements, returns and policies supporting this household's figures."
         : "Statements, returns and policies supporting this household's figures.",
-      actions: left
-        ? h("button", { type: "button", class: BTN_PRIMARY, onclick: () => { c.tab = (waitingDocs(c)[0] || reviewable(c)[0]).id; c.reviewScreen = "detail"; go("review"); } }, "Confirm figures")
-        : null,
+      actions: [
+        left
+          ? h("button", { type: "button", class: BTN_PRIMARY, onclick: () => { c.tab = (waitingDocs(c)[0] || reviewable(c)[0]).id; c.reviewScreen = "detail"; go("review"); } }, "Confirm figures")
+          : null,
+      ],
     },
     dropzone,
     inflightList(c),
@@ -1481,7 +1489,7 @@ function renderDocuments(c) {
           "div",
           { class: "mt-3" },
           Table(
-            [Th("Document"), Th("Kind"), Th("Status"), Th("Accuracy", true), Th("Added"), Th("")],
+            [Th("Document"), Th("Type"), Th("Status"), Th("Accuracy", true), Th("Added"), Th("")],
             rows.map((f) => {
               const [tone, text] = fileTag(c, f);
               const ocr = fileOcr(f);
@@ -1593,12 +1601,39 @@ const workingLine = (key, s) =>
   `${s.counted ? "Counted" : "Not counted"}: ${shown(key, s.amount, true)} · ${s.note || ""} (${s.filename})${s.edited ? " · edited by reviewer" : ""}`;
 
 /** The working for one figure as it stands now, with the notes that apply. */
+/** A plain sentence for why a figure is not in the totals. */
+function whyNotCounted(c, d, now) {
+  const note = (now.note || "").replace(/^[^:]*: (?=waiting|possible|same|older|partly|no |outside|commitment)/i, "");
+  const text = note.toLowerCase();
+  const date = (now.note || "").match(/\d{4}-\d{2}-\d{2}/)?.[0];
+  if (c.decisions[d.id] === "reject") return "You rejected this document, so none of its figures are counted.";
+  if (/waiting/.test(text)) {
+    return !c.decisions[d.id] && d.decision === "accepted"
+      ? "Waiting for you: this figure counts once you verify this document."
+      : `This document did not pass its checks${d.reasons?.[0] ? ` (${d.reasons[0]})` : ""}, so its figures are held back until you verify it.`;
+  }
+  if (/possible duplicate \(no account number\)/.test(text)) return "Not added: there is no account number, so it could be the same account as one already counted.";
+  if (/possible duplicate/.test(text)) return "Not added: it looks like the same income already counted from another source.";
+  if (/same income, counted once|same transfer, counted once|same policy, counted once/.test(text)) return "Not added again: the same amount is already counted from another document.";
+  if (/older or duplicate statement/.test(text)) return "Not counted: a newer statement of the same account is already used.";
+  if (/partly liquid/.test(text)) return "Not counted: this account is only partly liquid, so it is left out of liquid assets.";
+  if (/policy maximum/.test(text)) return "Not counted: this is the most the policy could pay, not an amount actually being paid.";
+  if (/net sale proceeds/.test(text)) return "Not counted: sale proceeds are shown for reference and do not change home equity.";
+  if (/older commitment/.test(text)) return "Not counted: a newer commitment from the same person is used instead.";
+  if (/commitment ended/.test(text)) return `Not counted: this commitment ended${date ? ` on ${date}` : ""}.`;
+  if (/not signed/.test(text)) return "Not counted: the commitment is not signed.";
+  if (/outside the look-back/.test(text)) return "Not counted: the transfer is outside the look-back period.";
+  if (/no date could be read/.test(text)) return "Not counted: no date could be read, so it cannot be placed in the look-back period.";
+  if (text === "older") return "Not counted: a newer accepted document is used for this figure.";
+  return now.note ? `Not counted: ${now.note.replace(/^[^:]*: /, "")}.` : "Not counted: it is not used for any total.";
+}
+
 function workingFor(c, d, f) {
   const field = c.current.qualification.fields[f.key];
   const lines = field.sources.filter((s) => s.documentId === d.id && s.ref === f.ref);
   if (c.decisions[d.id] === "reject" || !lines.length) {
     const note = c.decisions[d.id] === "reject" ? "You rejected this document" : "Not used";
-    return { counted: false, line: workingLine(f.key, { ...f, counted: false, note }), notes: [] };
+    return { counted: false, line: workingLine(f.key, { ...f, counted: false, note }), notes: [], why: c.decisions[d.id] === "reject" ? whyNotCounted(c, d, {}) : "Not counted: this figure is not used for any total." };
   }
   const now = lines.find((s) => s.counted) || lines[0];
   // A note that names another source belongs to that source, not to this one.
@@ -1606,8 +1641,7 @@ function workingFor(c, d, f) {
   const others = field.sources.map(name).filter((n) => n && n !== name(now));
   const notes = field.notes.filter((n) => (name(now) && n.includes(name(now))) || !others.some((o) => n.includes(o)));
   // "waiting" alone does not say why, so add the document's own reason.
-  if (!now.counted && /waiting/.test(now.note || "") && d.reasons[0]) notes.unshift(d.reasons[0]);
-  return { counted: now.counted, line: workingLine(f.key, now), notes };
+  return { counted: now.counted, line: workingLine(f.key, now), notes, why: now.counted ? null : whyNotCounted(c, d, now) };
 }
 
 /**
@@ -1685,6 +1719,9 @@ function figureCard(c, d, f) {
       kind === "stay" ? h("span", { class: "text-[11.5px] font-semibold text-[var(--sp-ink-3)]" }, "months") : null,
     ),
     h("p", { class: "mt-2 border-l-2 border-[var(--sp-line)] pl-2.5 text-[11.5px] leading-relaxed text-[var(--sp-ink-2)] italic" }, working.line),
+    working.why
+      ? h("p", { class: "mt-2 rounded-[9px] border border-[var(--sp-warn-line)] bg-[var(--sp-warn-soft)] px-2.5 py-1.5 text-[11.5px] leading-relaxed text-[var(--sp-ink-2)]" }, h("strong", { class: "font-bold" }, "Why not counted: "), working.why)
+      : null,
     ...working.notes.map((n) => h("p", { class: "mt-1 pl-3 text-[11px] leading-relaxed text-[var(--sp-ink-3)]" }, n)),
     pending
       ? h(
@@ -1723,6 +1760,11 @@ const ICON_WARN =
 const ICON_CHEVRON =
   '<svg viewBox="0 0 12 12" class="h-3 w-3" aria-hidden="true" fill="none"><path d="M4 1.5 8.5 6 4 10.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
+const ICON_PANEL_CLOSE =
+  '<svg viewBox="0 0 24 24" class="h-[21px] w-[21px]" aria-hidden="true" fill="none"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" stroke="currentColor" stroke-width="1.6"/><path d="M9.5 4.5v15M16.5 10l-2.5 2 2.5 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const ICON_PANEL_OPEN =
+  '<svg viewBox="0 0 24 24" class="h-[21px] w-[21px]" aria-hidden="true" fill="none"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" stroke="currentColor" stroke-width="1.6"/><path d="M9.5 4.5v15M13.5 10l2.5 2-2.5 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
 /** A fixed icon from the strings above. Never built from document text. */
 function icon(markup, className) {
   const span = h("span", { class: className || "inline-flex shrink-0" });
@@ -1755,26 +1797,30 @@ function kindName(d) {
   return d.category === "other" ? d.documentLabel || "Other document" : d.categoryLabel;
 }
 
-function reviewList(c, docs) {
-  const f = c.reviewFilter;
-  const entryOf = (d) => c.files.find((x) => x.id === d.id.split("#")[0]);
+function reviewList() {
+  const f = state.reviewFilter;
+  // Every document of every resident, each remembering whose it is.
+  const docs = state.households.flatMap((x) => (x.base?.documents || []).map((d) => ({ ...d, _c: x })));
+  const ownerOf = (d) => d._c;
+  const entryOf = (d) => ownerOf(d).files.find((x) => x.id === d.id.split("#")[0]);
   const stamp = (d) => new Date(entryOf(d)?.at || 0).getTime();
   const accuracy = (d) => d.ocr?.average ?? null;
   const reasonsOf = (d) => (d.decision === "accepted" ? [] : [...(d.reasons || []), ...(d.warnings || [])]);
 
-  const waiting = docs.filter((d) => d.extractedFields && reviewState(c, d).key === "waiting");
+  const waiting = docs.filter((d) => d.extractedFields && reviewState(ownerOf(d), d).key === "waiting");
+  const residents = new Set(waiting.map((d) => ownerOf(d).id)).size;
   // Every document type is offered, whether or not a document of that type is here yet.
   const types = state.status?.categories?.length
     ? state.status.categories.map((x) => [x.key, x.label])
     : [...new Map(docs.map((d) => [d.category, kindName(d)])).entries()];
 
   const matches = (d) => {
-    const st = reviewState(c, d).key;
+    const st = reviewState(ownerOf(d), d).key;
     if (f.show === "waiting" && !(d.extractedFields && st === "waiting")) return false;
     if (f.show !== "waiting" && f.show !== "all" && (!d.extractedFields || st !== f.show)) return false;
     if (f.type && d.category !== f.type) return false;
     const q = f.q.trim().toLowerCase();
-    if (q && ![d.filename, kindName(d), ...reasonsOf(d)].join(" ").toLowerCase().includes(q)) return false;
+    if (q && ![ownerOf(d).fullName, d.filename, kindName(d), ...reasonsOf(d)].join(" ").toLowerCase().includes(q)) return false;
     return true;
   };
   const order = {
@@ -1786,14 +1832,16 @@ function reviewList(c, docs) {
   }[f.sort];
 
   const open = (d) => {
-    c.tab = d.id;
-    c.reviewScreen = "detail";
+    const owner = ownerOf(d);
+    state.activeId = owner.id;
+    owner.tab = d.id;
+    owner.reviewScreen = "detail";
     render();
     $("#scroll")?.scrollTo(0, 0);
   };
 
   const row = (d) => {
-    const { chip } = reviewState(c, d);
+    const { chip } = reviewState(ownerOf(d), d);
     const acc = accuracy(d);
     const [level, tone] = acc === null ? [null, null] : confidenceLabel(acc);
     const reasons = reasonsOf(d);
@@ -1819,7 +1867,7 @@ function reviewList(c, docs) {
         h(
           "p",
           { class: "mt-1 text-[12.5px] text-[var(--sp-ink-3)]" },
-          h("span", { class: "font-semibold text-[var(--sp-ink)]" }, c.fullName),
+          h("span", { class: "font-semibold text-[var(--sp-ink)]" }, ownerOf(d).fullName),
           ` · ${kindName(d)}`,
           entryOf(d)?.at ? ` · ${ago(entryOf(d).at)}` : "",
         ),
@@ -1899,15 +1947,14 @@ function reviewList(c, docs) {
   const left = waiting.length;
   return Screen(
     {
-      eyebrow: c.fullName,
+      eyebrow: "All residents",
       title: "Document review",
       description: "Open a document to check what was read from it, then verify or reject it.",
-      actions: h("button", { type: "button", class: BTN_QUIET, onclick: () => go("documents") }, "Back to documents"),
     },
     Panel(
       {
         title: "Waiting for you",
-        description: `${left} document${left === 1 ? "" : "s"} waiting · ${docs.length} in ${c.fullName}`,
+        description: `${left} document${left === 1 ? "" : "s"} across ${residents} resident${residents === 1 ? "" : "s"} · ${docs.length} in all`,
         actions: h(
           "span",
           { class: "inline-flex items-center gap-1.5 rounded-full border border-[var(--sp-line)] bg-[var(--sp-raise)] px-3 py-1.5 text-[12.5px] font-bold text-[var(--sp-ink-2)]", title: "Waiting for you" },
@@ -1924,7 +1971,7 @@ function reviewList(c, docs) {
             class: INPUT,
             type: "search",
             value: f.q,
-            placeholder: "Filename, kind or review reason…",
+            placeholder: "Resident, filename, type or review reason…",
             "data-key": "filter:q",
             oninput: (e) => {
               f.q = e.target.value;
@@ -1938,6 +1985,20 @@ function reviewList(c, docs) {
       ),
       count,
       rowsBox,
+    ),
+  );
+}
+
+/** The review home: every resident's documents in one list. */
+function reviewHome() {
+  const any = state.households.some((x) => (x.base?.documents || []).length);
+  if (any) return reviewList();
+  const working = state.households.some(busy);
+  return Screen(
+    { eyebrow: "All residents", title: "Document review", description: "Statements, returns and policies that have been read automatically and are waiting for a person to confirm what was taken from them." },
+    Empty(
+      working ? "Still reading" : "Nothing to review",
+      working ? "Each document appears here as soon as it has been read." : "Uploaded documents appear here when extraction finishes, for every resident.",
     ),
   );
 }
@@ -1961,7 +2022,6 @@ function renderReview(c) {
     );
   }
 
-  if (c.reviewScreen !== "detail") return reviewList(c, docs);
 
   if (!docs.some((d) => d.id === c.tab)) c.tab = (waitingDocs(c)[0] || docs[0]).id;
   const selected = docs.find((d) => d.id === c.tab);
@@ -2019,6 +2079,26 @@ function renderReview(c) {
     }),
   );
 
+  const toggleList = () => {
+    state.queueHidden = !state.queueHidden;
+    render();
+  };
+  const iconBtn = (markup, label) =>
+    h(
+      "button",
+      {
+        type: "button",
+        "data-key": "review:toggle-list",
+        "aria-label": label,
+        title: label,
+        "aria-expanded": state.queueHidden ? "false" : "true",
+        class:
+          "grid h-9 w-9 shrink-0 place-items-center rounded-[10px] border border-[var(--sp-line)] bg-[var(--sp-canvas)] text-[var(--sp-ink-2)] hover:bg-[var(--sp-raise)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--sp-accent)]",
+        onclick: toggleList,
+      },
+      icon(markup, "inline-flex"),
+    );
+
   const step = (to) =>
     h(
       "button",
@@ -2052,11 +2132,16 @@ function renderReview(c) {
     },
     h(
       "div",
-      { class: "grid gap-3 lg:grid-cols-[minmax(13rem,17rem)_minmax(0,1fr)_minmax(13rem,17rem)]" },
-      queue,
+      {
+        class: state.queueHidden
+          ? "grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(13rem,17rem)]"
+          : "grid gap-3 lg:grid-cols-[minmax(13rem,17rem)_minmax(0,1fr)_minmax(13rem,17rem)]",
+      },
+      state.queueHidden ? null : h("div", { class: "grid content-start gap-2" }, h("div", { class: "flex items-center justify-between gap-2 px-1" }, h("span", { class: "font-mono text-[9.5px] font-semibold tracking-[0.12em] text-[var(--sp-ink-3)] uppercase" }, `Documents · ${docs.length}`), iconBtn(ICON_PANEL_CLOSE, "Hide the document list")), queue),
       Panel(
         {
           title: selected.filename,
+          lead: state.queueHidden ? iconBtn(ICON_PANEL_OPEN, "Show the document list") : null,
           description: [
             selected.pages?.length ? `page ${selected.pages.join(", ")}` : null,
             selected.documentDate ? `dated ${selected.documentDate}` : null,
@@ -2084,6 +2169,12 @@ function renderReview(c) {
         ...documentBody(c, selected),
       ),
       sidePane(c, selected),
+    ),
+    // Outside the card, lined up under the button of the same name at the top.
+    h(
+      "div",
+      { class: "mt-4 flex justify-end" },
+      h("button", { type: "button", class: BTN_QUIET, "data-key": "review:back-docs", onclick: () => go("documents") }, "Back to documents"),
     ),
   );
 }
@@ -2131,7 +2222,7 @@ function documentBody(c, d) {
             ? d.reasons[0] || "A service failed. Remove the file and upload it again."
             : supporting
               ? "This supports the household but carries no qualification figures of its own."
-              : `No figures could be read from this document${why ? ` — ${why}` : ""}. If it was identified as the wrong kind, change it on the right and it will be read again.`,
+              : `No figures could be read from this document${why ? ` — ${why}` : ""}. If it was identified as the wrong type, change it on the right and it will be read again.`,
         ),
       ),
     ];
@@ -2182,6 +2273,19 @@ function documentBody(c, d) {
       "div",
       { class: "mt-4 grid gap-2.5 border-t border-[var(--sp-line)] pt-3.5" },
       h(
+        "label",
+        { class: "grid gap-1.5" },
+        h("span", { class: "font-mono text-[9.5px] font-semibold tracking-[0.12em] text-[var(--sp-ink-3)] uppercase" }, "Review note"),
+        h("textarea", {
+          rows: "3",
+          class: INPUT_SM,
+          placeholder: "Optional, for this document",
+          "aria-label": "Review note for this document",
+          "data-key": `note:${d.id}`,
+          oninput: (e) => (c.notes[d.id] = e.target.value),
+        }, c.notes[d.id] || ""),
+      ),
+      h(
         "p",
         { class: "text-[11.5px] leading-relaxed text-[var(--sp-ink-3)]" },
         mine
@@ -2220,7 +2324,7 @@ function sidePane(c, d) {
     h(
       "dl",
       { class: "grid gap-2.5 rounded-[13px] border border-[var(--sp-line)] bg-[var(--sp-canvas)] px-3.5 py-3" },
-      Fact("Kind", d.category === "other" ? d.documentLabel || "Other document" : d.categoryLabel),
+      Fact("Type", d.category === "other" ? d.documentLabel || "Other document" : d.categoryLabel),
       Fact("Status", docMark(c, d)[1]),
       Fact("Added", formatDate(entry?.at)),
       Fact("Dated", d.documentDate || "Not stated"),
@@ -2230,7 +2334,7 @@ function sidePane(c, d) {
           ? `${percent(o.average)} · ${o.words.toLocaleString("en-US")} words · ${o.lowWordPercent}% below 80%`
           : "Not available",
       ),
-      d.confidence != null ? Fact("Kind read at", percent(d.confidence)) : null,
+      d.confidence != null ? Fact("Type read at", percent(d.confidence)) : null,
     ),
     reasons.length || d.warnings.length
       ? h(
@@ -2248,12 +2352,12 @@ function sidePane(c, d) {
       ? h(
           "div",
           { class: "rounded-[13px] border border-[var(--sp-line)] bg-[var(--sp-canvas)] px-3.5 py-3" },
-          h("p", { class: "font-mono text-[9.5px] font-semibold tracking-[0.12em] text-[var(--sp-ink-3)] uppercase" }, "Kind is wrong?"),
+          h("p", { class: "font-mono text-[9.5px] font-semibold tracking-[0.12em] text-[var(--sp-ink-3)] uppercase" }, "Type is wrong?"),
           h(
             "select",
             {
               class: `mt-2 ${INPUT_SM}`,
-              "aria-label": "Document kind",
+              "aria-label": "Document type",
               "data-key": `category:${d.id}`,
               disabled: Boolean(entry.rereading) || Boolean(c.decisions[d.id]),
               onchange: (e) => readAgain(c, d, e.target.value),
@@ -2266,25 +2370,12 @@ function sidePane(c, d) {
             entry.rereading === d.id
               ? "Reading it again…"
               : d.categorySetByReviewer
-                ? "Changed by you. It was read again as this kind."
-                : "Changing it reads the document again as that kind, and takes back any decision on it.",
+                ? "Changed by you. It was read again as this type."
+                : "Changing it reads the document again as that type, and takes back any decision on it.",
           ),
           entry.categoryError?.id === d.id ? h("div", { class: "mt-2" }, Alert("bad", entry.categoryError.message)) : null,
         )
       : null,
-    h(
-      "div",
-      { class: "rounded-[13px] border border-[var(--sp-line)] bg-[var(--sp-canvas)] px-3.5 py-3" },
-      h("p", { class: "font-mono text-[9.5px] font-semibold tracking-[0.12em] text-[var(--sp-ink-3)] uppercase" }, "Review note"),
-      h("textarea", {
-        rows: "3",
-        class: `mt-2 ${INPUT_SM}`,
-        placeholder: "Optional, for this document",
-        "aria-label": "Review note for this document",
-        "data-key": `note:${d.id}`,
-        oninput: (e) => (c.notes[d.id] = e.target.value),
-      }, c.notes[d.id] || ""),
-    ),
     h(
       "p",
       { class: "px-1 text-[11px] leading-relaxed text-[var(--sp-ink-3)]" },
@@ -2547,48 +2638,24 @@ function renderRecord(c) {
     blocked.length ? h("section", { class: "mt-4" }, proposedFigures(c, blocked)) : null,
     h(
       "section",
-      { class: "mt-4" },
-      Panel(
-        { title: "Verify the record", description: "The last act of this application." },
-        h(
-          "div",
-          { class: "grid gap-2.5" },
-          h(
-            "p",
-            { class: "max-w-[76ch] text-[12px] leading-relaxed text-[var(--sp-ink-2)]" },
-            "Verifying records that ",
-            h("strong", {}, "you"),
-            " have checked these figures against the documents behind them. It is the handover to the financial assessment, and it is a person's signature rather than a calculation.",
+      { class: "mt-4 grid gap-2" },
+      c.verifiedAt
+        ? h("p", { class: "text-[12px] font-semibold text-[var(--sp-good)]" }, `Saved ${formatDate(c.verifiedAt)}.`)
+        : h(
+            "button",
+            {
+              type: "button",
+              class: `justify-self-start ${BTN_PRIMARY}`,
+              "data-key": "record:save",
+              disabled: Boolean(stopped),
+              onclick: () => {
+                c.verifiedAt = new Date().toISOString();
+                render();
+              },
+            },
+            "Save & continue",
           ),
-          c.verifiedAt
-            ? h("p", { class: "text-[12px] font-semibold text-[var(--sp-good)]" }, `Verified ${formatDate(c.verifiedAt)}.`)
-            : h(
-                "button",
-                {
-                  type: "button",
-                  class: `justify-self-start ${BTN_GOOD}`,
-                  disabled: Boolean(stopped),
-                  onclick: () => {
-                    c.verifiedAt = new Date().toISOString();
-                    render();
-                  },
-                },
-                "Verify these figures",
-              ),
-          stopped ? h("p", { class: "text-[11px] leading-relaxed text-[var(--sp-ink-3)]" }, stopped) : null,
-          // A gap is a real answer and does not block the handover; it is
-          // carried forward as blank rather than quietly becoming zero.
-          blanks.length && !stopped
-            ? h(
-                "p",
-                { class: "text-[11px] leading-relaxed text-[var(--sp-ink-3)]" },
-                `${blanks.length} figure${blanks.length === 1 ? "" : "s"} nobody established will be handed over blank, not as zero: ${blanks
-                  .map((k) => c.current.qualification.fields[k].label)
-                  .join(", ")}.`,
-              )
-            : null,
-        ),
-      ),
+      stopped ? h("p", { class: "text-[11px] leading-relaxed text-[var(--sp-ink-3)]" }, stopped) : null,
     ),
     h(
       "p",
@@ -2730,7 +2797,7 @@ function renderRail() {
               ? "nav-item flex w-full items-center gap-2 rounded-[9px] px-3 text-left text-[13px] transition-colors duration-150 font-semibold text-[var(--sp-ink-2)] hover:bg-[var(--sp-raise)] hover:text-[var(--sp-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--sp-accent)]"
               : "nav-item flex w-full items-center gap-2 rounded-[9px] px-3 text-left text-[13px] font-semibold text-[var(--sp-ink-4)]",
         onclick: () => {
-          if (view === "review" && c) c.reviewScreen = "list"; // the list comes first
+          if (view === "review" && c) c.reviewScreen = "list"; // the list of every resident comes first
           go(view);
         },
       },
@@ -2763,7 +2830,7 @@ function renderRail() {
         { class: "nav-group" },
         h("p", { class: "nav-group-label px-2.5 font-mono text-[9.5px] font-semibold tracking-[0.16em] text-[var(--sp-accent-ink)] uppercase opacity-70" }, "Work"),
         item("overview", "Overview", 0, true),
-        item("review", "Document review", toReview, Boolean(c && c.files.length)),
+        item("review", "Document review", toReview, state.households.some((x) => x.files.length)),
       ),
     ),
     h(
@@ -2920,6 +2987,7 @@ function screenFor() {
   const c = hh();
   if (state.view === "overview") return renderOverview();
   if (state.view === "new") return renderNew();
+  if (state.view === "review" && (!c || c.reviewScreen !== "detail")) return reviewHome();
   if (!c) return renderOverview();
   if (state.view === "household") return renderHousehold(c);
   if (state.view === "documents") return renderDocuments(c);
