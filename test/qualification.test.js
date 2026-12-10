@@ -154,3 +154,34 @@ test("dates", () => {
   assert.strictEqual(iso(parseDate("October 9, 2026")), "2026-10-09");
   assert.strictEqual(parseDate("sometime"), null);
 });
+
+// ---- asset rules: net value, not a liquid / not-liquid switch ----
+const acct = (extra) => ({ id: "a", result: { filename: "a.pdf", status: "ok", documents: [{ index: 0, pages: [1], status: "ok", document_type: "bank_statement", label: "x", issues: [], gate: { confidence: 0.9, summary: "x" }, data: { statement_period_start: "2026-10-01", statement_period_end: "2026-10-31", accounts: [{ label: "Acct", balance: 50000, ending_balance: 50000, ...extra }], evidence_meta: { issue_date: "2026-10-31" } } }] } });
+const liquid = (extra) => field(run([acct(extra)]), "liquidAssets");
+
+test("assets: a CD counts at its balance less the early-withdrawal penalty", () => {
+  assert.strictEqual(liquid({ account_type: "cd", interest_rate: 4, term_months: 12 }).value, 49000); // 6 months' interest
+  assert.strictEqual(liquid({ account_type: "cd", interest_rate: 4, term_months: 6 }).value, 49500); // 3 months' interest
+  assert.strictEqual(liquid({ account_type: "cd", early_withdrawal_penalty: 700 }).value, 49300); // the document's own figure wins
+  assert.strictEqual(liquid({ account_type: "cd" }).value, 50000); // no terms stated: in full, and it says so
+});
+
+test("assets: a retirement account counts after tax, a policy at cash value", () => {
+  assert.strictEqual(liquid({ account_type: "retirement" }).value, 39000);
+  assert.strictEqual(liquid({ account_type: "life_insurance", policy_loan: 5000 }).value, 45000);
+});
+
+test("assets: an annuity is income when paying out, an asset less its surrender charge when deferred", () => {
+  assert.strictEqual(liquid({ account_type: "annuity", annuity_kind: "immediate" }).value, null);
+  assert.strictEqual(liquid({ account_type: "annuity", annuity_kind: "deferred", surrender_charge_percent: 10 }).value, 45000);
+});
+
+test("assets: excluded items are never counted but are always listed with the reason", () => {
+  for (const restriction of ["irrevocable_trust", "owned_by_other", "pledged_as_collateral", "ring_fenced"]) {
+    const f = liquid({ account_type: "savings", restriction });
+    assert.strictEqual(f.value, null);
+    assert.ok(f.sources.some((s) => !s.counted && /^.*: Excluded: /.test(s.note)), restriction);
+  }
+  const illiquid = liquid({ account_type: "other", liquidity: "illiquid" });
+  assert.ok(illiquid.sources.some((s) => !s.counted && /Excluded/.test(s.note)));
+});

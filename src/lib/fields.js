@@ -20,7 +20,7 @@ const MEDICAID_STATUSES = ["none", "pending", "enrolled", "spend_down"];
 /** Defaults for questions the business has not yet settled. All are per-case settings. */
 const DEFAULT_SETTINGS = {
   incomeBasis: "gross", // gross | net
-  includePartialAssets: false, // CDs, retirement accounts, annuities
+  retirementTaxRate: 0.22, // taken off a retirement account when it is counted
   maxStatementAgeDays: 90,
   lookbackMonths: 60,
   noMortgageConfirmed: false, // staff confirms the home carries no loans

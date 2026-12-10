@@ -699,6 +699,35 @@ function addSample(c, value) {
   addFile(c, sample.name, `/api/sample/${path}`, `/api/analyze-sample/${path}`, null);
 }
 
+/**
+ * Documents are read in parallel, a few at a time, rather than one after
+ * another. The cap keeps the reading services (Azure's free tier above all)
+ * from being flooded when many files are dropped at once.
+ */
+const PARALLEL_READS = 3;
+let readsRunning = 0;
+const readsWaiting = [];
+
+function schedule(job) {
+  return new Promise((resolve) => {
+    readsWaiting.push(async () => {
+      readsRunning++;
+      try {
+        await job();
+      } finally {
+        readsRunning--;
+        pumpReads();
+        resolve();
+      }
+    });
+    pumpReads();
+  });
+}
+
+function pumpReads() {
+  while (readsRunning < PARALLEL_READS && readsWaiting.length) readsWaiting.shift()();
+}
+
 function addFile(c, name, url, endpoint, body) {
   const entry = {
     id: `${c.id}f${c.files.length + 1}_${Date.now()}`,
@@ -713,7 +742,7 @@ function addFile(c, name, url, endpoint, body) {
   c.files.push(entry);
   caseChanged(c);
   render();
-  c.queue = c.queue.then(() => analyse(c, entry, endpoint, body)); // one at a time
+  schedule(() => analyse(c, entry, endpoint, body)); // up to PARALLEL_READS at once
 }
 
 /** Send a file for analysis, report each stage, return the result. */
@@ -773,7 +802,7 @@ function readAgain(c, d, category) {
   entry.categoryError = null;
   caseChanged(c);
   render();
-  c.queue = c.queue.then(async () => {
+  schedule(async () => {
     try {
       const body = new FormData();
       if (entry.file) body.append("file", entry.file);
@@ -1250,8 +1279,8 @@ function renderHousehold(c) {
       description: `Added ${formatDate(c.createdAt)}. Nothing on these screens is written to a database — this household exists in this browser tab only.`,
       actions: h(
         "button",
-        { type: "button", class: BTN_PRIMARY, onclick: () => go(c.files.length ? "record" : "documents") },
-        c.files.length ? "Open the financial record" : "Add the first document",
+        { type: "button", class: BTN_PRIMARY, "data-key": "household:documents", onclick: () => go("documents") },
+        c.files.length ? "Go to documents" : "Add the first document",
       ),
     },
     h(
@@ -1378,6 +1407,8 @@ function renderDocuments(c) {
   const rows = c.files.filter((f) => f.result);
   const left = waitingDocs(c).length;
   const limits = state.status?.limits;
+  // Anything read and not yet verified or rejected. Confirm figures stays until there is none.
+  const undecided = reviewable(c).filter((d) => !c.decisions[d.id]);
 
   const take = (list) => {
     flash(null, null);
@@ -1469,9 +1500,12 @@ function renderDocuments(c) {
           : "Statements, returns and policies supporting this household's figures."
         : "Statements, returns and policies supporting this household's figures.",
       actions: [
-        left
-          ? h("button", { type: "button", class: BTN_PRIMARY, onclick: () => { c.tab = (waitingDocs(c)[0] || reviewable(c)[0]).id; c.reviewScreen = "detail"; go("review"); } }, "Confirm figures")
-          : null,
+        undecided.length
+          ? h("button", { type: "button", class: BTN_PRIMARY, "data-key": "docs:confirm", onclick: () => { c.tab = (waitingDocs(c)[0] || undecided[0]).id; c.reviewScreen = "detail"; go("review"); } }, "Confirm figures")
+          : // Every document has been decided and at least one verified: the way on.
+            rows.length && anyApproved(c)
+            ? h("button", { type: "button", class: BTN_PRIMARY, "data-key": "docs:to-record", onclick: () => go("record") }, "Go to financial record")
+            : null,
       ],
     },
     dropzone,
@@ -1598,7 +1632,7 @@ function undoDraft(c, d, f) {
 }
 
 const workingLine = (key, s) =>
-  `${s.counted ? "Counted" : "Not counted"}: ${shown(key, s.amount, true)} · ${s.note || ""} (${s.filename})${s.edited ? " · edited by reviewer" : ""}`;
+  `${s.counted ? "Counted" : "Not counted"}: ${shown(key, s.counted && s.net != null ? s.net : s.amount, true)}${s.counted && s.net != null && s.net !== s.amount ? ` (statement ${shown(key, s.amount, true)})` : ""} · ${s.note || ""} (${s.filename})${s.edited ? " · edited by reviewer" : ""}`;
 
 /** The working for one figure as it stands now, with the notes that apply. */
 /** A plain sentence for why a figure is not in the totals. */
@@ -1612,11 +1646,13 @@ function whyNotCounted(c, d, now) {
       ? "Waiting for you: this figure counts once you verify this document."
       : `This document did not pass its checks${d.reasons?.[0] ? ` (${d.reasons[0]})` : ""}, so its figures are held back until you verify it.`;
   }
+  const excluded = (now.note || "").match(/Excluded: (.*)$/);
+  if (excluded) return `Not counted, but listed so you can see it: ${excluded[1].charAt(0).toLowerCase()}${excluded[1].slice(1)}.`;
+  if (/not an asset: it is already paying out/.test(text)) return "Not counted as an asset: it is already paying out, so its monthly payment belongs under Monthly income.";
   if (/possible duplicate \(no account number\)/.test(text)) return "Not added: there is no account number, so it could be the same account as one already counted.";
   if (/possible duplicate/.test(text)) return "Not added: it looks like the same income already counted from another source.";
   if (/same income, counted once|same transfer, counted once|same policy, counted once/.test(text)) return "Not added again: the same amount is already counted from another document.";
   if (/older or duplicate statement/.test(text)) return "Not counted: a newer statement of the same account is already used.";
-  if (/partly liquid/.test(text)) return "Not counted: this account is only partly liquid, so it is left out of liquid assets.";
   if (/policy maximum/.test(text)) return "Not counted: this is the most the policy could pay, not an amount actually being paid.";
   if (/net sale proceeds/.test(text)) return "Not counted: sale proceeds are shown for reference and do not change home equity.";
   if (/older commitment/.test(text)) return "Not counted: a newer commitment from the same person is used instead.";

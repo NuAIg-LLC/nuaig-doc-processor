@@ -298,3 +298,16 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Tailwind's reset leaves buttons with the arrow. Anything you can click shows the hand. */
+button:not(:disabled),
+[role="button"],
+select:not(:disabled),
+input[type="file"]:not(:disabled),
+input[type="file"]:not(:disabled)::file-selector-button,
+summary {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+}

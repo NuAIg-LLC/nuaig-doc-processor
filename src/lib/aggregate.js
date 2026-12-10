@@ -28,8 +28,8 @@ function result(key, value, status, { sources = [], notes = [] } = {}) {
   return { key, value, status, sources, notes: unique(notes) };
 }
 
-function source(item, amount, counted, note) {
-  return { docId: item.doc.id, filename: item.doc.filename, label: item.doc.label, date: item.doc.check.date, amount, counted, note: note || null, ref: item.ref, edited: Boolean(item.edited), original: item.original ?? null };
+function source(item, amount, counted, note, net = null) {
+  return { net, docId: item.doc.id, filename: item.doc.filename, label: item.doc.label, date: item.doc.check.date, amount, counted, note: note || null, ref: item.ref, edited: Boolean(item.edited), original: item.original ?? null };
 }
 
 /**
@@ -142,12 +142,50 @@ function sameAccount(a, b) {
   return p.join(" ") === q.join(" ");
 }
 
+// Tier 4: never counted, always listed.
+const EXCLUDED = {
+  irrevocable_trust: "Excluded: held in an irrevocable trust the resident does not control",
+  owned_by_other: "Excluded: owned by someone else, so it is not the resident's asset",
+  pledged_as_collateral: "Excluded: already pledged as collateral on a debt",
+  ring_fenced: "Excluded: the family has set it aside (ring-fenced)",
+};
+
+/**
+ * What an account is worth as cash, and why. Nothing here is a liquid / not liquid
+ * switch: a slow asset still funds later months, so it counts at what is left
+ * after tax, penalty or surrender charge. Defaults are stated in the text so a
+ * reviewer can see them.
+ */
+function netWorth(a, settings) {
+  const b = a.balance;
+  const pct = (n) => `${Math.round(n * 1000) / 10}%`;
+  if (a.accountType === "cd") {
+    const months = a.termMonths != null && a.termMonths >= 12 ? 6 : 3;
+    const penalty = a.penalty ?? (a.interestRate != null ? Math.round(b * (a.interestRate / 100) * (months / 12) * 100) / 100 : null);
+    if (penalty == null) return { value: b, how: "counted in full; the early-withdrawal penalty is not stated" };
+    return { value: Math.max(0, Math.round((b - penalty) * 100) / 100), how: `balance less an early-withdrawal penalty of ${money(penalty)}${a.penalty == null ? ` (${months} months' interest)` : ""}` };
+  }
+  if (a.accountType === "retirement") {
+    const rate = settings.retirementTaxRate;
+    return { value: Math.round(b * (1 - rate) * 100) / 100, how: `balance less ${pct(rate)} income tax on withdrawal` };
+  }
+  if (a.accountType === "annuity") {
+    if (a.annuityKind === "immediate") return { value: 0, how: "Not an asset: it is already paying out, so the payment belongs under Monthly income" };
+    if (a.surrenderPercent != null) return { value: Math.round(b * (1 - a.surrenderPercent / 100) * 100) / 100, how: `balance less a ${a.surrenderPercent}% surrender charge` };
+    return { value: b, how: "counted at its balance; the surrender terms are not stated" };
+  }
+  if (a.accountType === "life_insurance") {
+    const loan = a.policyLoan || 0;
+    return { value: Math.max(0, Math.round((b - loan) * 100) / 100), how: loan ? `cash surrender value less a ${money(loan)} policy loan` : "cash surrender value, not the face amount" };
+  }
+  return { value: b, how: "" };
+}
+
 function liquidAssets(docs, settings) {
   const items = [];
   const notes = [];
   for (const doc of docs) {
     for (const a of doc.evidence.assets) {
-      if (a.liquidity === "illiquid") continue;
       items.push({ ...a, doc });
     }
   }
@@ -171,23 +209,30 @@ function liquidAssets(docs, settings) {
       conflict = true;
       notes.push(`Two statements dated ${lead.doc.check.date} show different balances for ${lead.label}.`);
     }
-    if (lead.liquidity === "partial" && !settings.includePartialAssets) {
-      sources.push(source(lead, lead.balance, false, `${lead.label}: partly liquid, not counted`));
+    // Excluded entirely, but always listed with the reason.
+    const barred = EXCLUDED[lead.restriction] || (lead.liquidity === "illiquid" ? "Excluded: no way to turn it into cash" : null);
+    if (barred) {
+      sources.push(source(lead, lead.balance, false, `${lead.label}: ${barred}`));
+      continue;
+    }
+    const worth = netWorth(lead, settings);
+    if (worth.value === 0) {
+      sources.push(source(lead, lead.balance, false, `${lead.label}: ${worth.how}`));
       continue;
     }
     if (lead.approximate) {
       doubt = true;
       notes.push(`${lead.label} is marked approximate.`);
     }
-    if (!lead.number && counted.some((c) => c.accountType === lead.accountType && close(c.balance, lead.balance))) {
+    if (!lead.number && counted.some((c) => c.accountType === lead.accountType && close(c.balance, lead.balance) && (!c.institution || !lead.institution || c.institution === lead.institution))) {
       doubt = true;
       sources.push(source(lead, lead.balance, false, `${lead.label}: possible duplicate (no account number), not added`));
       continue;
     }
-    counted.push(lead);
-    sources.push(source(lead, lead.balance, true, `${lead.label}${lead.number ? ` ····${lead.number}` : ""}`));
+    counted.push({ ...lead, worth: worth.value });
+    sources.push(source(lead, lead.balance, true, `${lead.label}${lead.number ? ` ····${lead.number}` : ""}${worth.how ? `: ${worth.how}` : ""}`, worth.value));
   }
-  const value = counted.length ? Math.max(0, total(counted, (c) => c.balance)) : null;
+  const value = counted.length ? Math.max(0, total(counted, (c) => c.worth)) : null;
   const status = conflict ? "conflict" : doubt || !counted.length ? "needs_review" : "confirmed";
   return result("liquidAssets", value, status, { sources, notes });
 }
@@ -489,7 +534,9 @@ function buildProfile(fields) {
 function cleanSettings(input = {}) {
   const s = { ...DEFAULT_SETTINGS };
   if (input.incomeBasis === "net" || input.incomeBasis === "gross") s.incomeBasis = input.incomeBasis;
-  for (const k of ["includePartialAssets", "noMortgageConfirmed"]) if (typeof input[k] === "boolean") s[k] = input[k];
+  const rate = Number(input.retirementTaxRate);
+  if (Number.isFinite(rate) && rate >= 0 && rate <= 0.6) s.retirementTaxRate = rate;
+  for (const k of ["noMortgageConfirmed"]) if (typeof input[k] === "boolean") s[k] = input[k];
   for (const [k, max] of [["maxStatementAgeDays", 3650], ["lookbackMonths", 120]]) {
     const n = Number(input[k]);
     if (Number.isInteger(n) && n > 0 && n <= max) s[k] = n;

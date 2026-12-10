@@ -80,14 +80,15 @@ function incomeItems(type, data) {
 
 /* ------------------------------- assets ------------------------------- */
 
-const PARTIAL_TYPES = new Set(["cd", "retirement", "annuity"]);
+const RESTRICTIONS = new Set(["irrevocable_trust", "owned_by_other", "pledged_as_collateral", "ring_fenced"]);
 
 function assetItems(data) {
   return list(data.accounts).map((a) => {
     const balance = first(num(a.balance), num(a.ending_balance));
     if (balance == null) return null;
+    // CDs, retirement accounts, annuities and policies are not "partly liquid":
+    // they are counted at what they would be worth in cash (see aggregate.js).
     let liquidity = a.liquidity || null;
-    if (PARTIAL_TYPES.has(a.account_type) && liquidity !== "illiquid") liquidity = "partial";
     if (!liquidity) liquidity = ["checking", "savings", "money_market", "cash", "brokerage"].includes(a.account_type) ? "liquid" : "partial";
     return {
       label: a.label || a.account_type || "Account",
@@ -98,6 +99,14 @@ function assetItems(data) {
       balance,
       liquidity,
       approximate: a.is_approximate === true,
+      interestRate: num(a.interest_rate),
+      termMonths: num(a.term_months),
+      maturity: parseDate(a.maturity_date),
+      penalty: num(a.early_withdrawal_penalty),
+      annuityKind: a.annuity_kind || null,
+      surrenderPercent: num(a.surrender_charge_percent),
+      policyLoan: num(a.policy_loan),
+      restriction: RESTRICTIONS.has(a.restriction) ? a.restriction : null,
     };
   }).filter(Boolean);
 }

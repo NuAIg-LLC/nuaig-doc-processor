@@ -2,12 +2,20 @@
   "definitions": {
     "account": {
       "label": "string: account name as printed",
-      "account_type": "enum(checking|savings|money_market|cd|brokerage|retirement|annuity|trust|cash|other): kind of asset",
+      "account_type": "enum(checking|savings|money_market|cd|brokerage|retirement|annuity|life_insurance|trust|cash|other): kind of asset. life_insurance is the cash surrender value of a policy, never its face amount",
       "masked_number": "string: only the masked/last-4 form as printed, never a full number",
       "owner": "string: whose account it is, if the document says",
       "balance": "money: current balance or MARKET value. Never cost basis, never available credit, never a prior-period value",
       "is_approximate": "boolean: true if the document says about/approx/~/maybe",
       "liquidity": "enum(liquid|partial|illiquid): liquid for checking/savings; partial for CDs with a penalty or retirement accounts; illiquid for property or locked contracts",
+      "interest_rate": "number: percent a CD or annuity earns, e.g. 4.21. Null if not printed",
+      "term_months": "integer: the length of a CD in months. Null if not printed",
+      "maturity_date": "string: YYYY-MM-DD, when a CD or bond matures. Null if not printed",
+      "early_withdrawal_penalty": "money: the penalty the document itself states for cashing out early. Null if not stated",
+      "annuity_kind": "enum(immediate|deferred|unknown): immediate is already paying out (SPIA, period-certain, life); deferred is still growing",
+      "surrender_charge_percent": "number: the surrender charge now, as a percent, if stated",
+      "policy_loan": "money: an outstanding loan against a life policy, if stated",
+      "restriction": "enum(none|irrevocable_trust|owned_by_other|pledged_as_collateral|ring_fenced): irrevocable_trust when the resident does not control it; owned_by_other when a spouse, child or other person owns it; pledged_as_collateral when it secures a debt; ring_fenced when the family has set it aside (education fund, burial trust). none otherwise",
       "note": "string: anything needed to interpret this line"
     },
     "liability": {

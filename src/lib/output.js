@@ -125,7 +125,7 @@ function buildOutput(analyses, evaluation) {
       value: f.value,
       status: f.status,
       notes: f.notes,
-      sources: f.sources.map((s) => ({ documentId: s.docId, filename: s.filename, amount: s.amount, counted: s.counted, note: s.note, ref: s.ref, edited: s.edited, originalAmount: s.original })),
+      sources: f.sources.map((s) => ({ documentId: s.docId, filename: s.filename, amount: s.amount, net: s.net ?? null, counted: s.counted, note: s.note, ref: s.ref, edited: s.edited, originalAmount: s.original })),
     }]),
   );
 
