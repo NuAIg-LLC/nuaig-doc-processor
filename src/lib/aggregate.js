@@ -28,8 +28,33 @@ function result(key, value, status, { sources = [], notes = [] } = {}) {
   return { key, value, status, sources, notes: unique(notes) };
 }
 
+const ACCOUNT_KIND = {
+  checking: "Checking account", savings: "Savings account", money_market: "Money market account", cd: "Certificate of deposit (CD)",
+  brokerage: "Brokerage / investment account", retirement: "Retirement account (IRA / 401(k))", annuity: "Annuity",
+  life_insurance: "Life insurance (cash value)", cash: "Cash", trust: "Trust asset", other: "Other asset",
+};
+const INCOME_KIND = {
+  salary: "Salary / wages", social_security: "Social Security benefit", va: "VA benefit", annuity: "Annuity payment",
+  ira: "IRA / retirement distribution", pension: "Pension", interest: "Interest", dividend: "Dividends", rental: "Rental income", excluded: "Other receipt", other: "Other income",
+};
+/** What a line is, financially: a CD, an IRA, a Social Security benefit, a home loan. */
+function kindOf(item) {
+  const group = String(item.ref || "").split(".")[0];
+  if (group === "assets") return ACCOUNT_KIND[item.accountType] || "Account";
+  if (group === "income") return INCOME_KIND[item.category] || "Income";
+  if (group === "transfers") return "Transfer out of the household";
+  if (group === "ltc") return "Long-term-care insurance policy";
+  if (group === "property") return "Home value";
+  if (group === "liens") return "Loan on the home";
+  if (group === "sale") return "Home sale proceeds";
+  if (group === "commitment") return "Family commitment";
+  if (group === "medicaid") return "Medicaid status";
+  if (group === "stay") return "Planned stay";
+  return "Item";
+}
+
 function source(item, amount, counted, note, net = null) {
-  return { net, docId: item.doc.id, filename: item.doc.filename, label: item.doc.label, date: item.doc.check.date, amount, counted, note: note || null, ref: item.ref, edited: Boolean(item.edited), original: item.original ?? null };
+  return { kind: kindOf(item), net, docId: item.doc.id, filename: item.doc.filename, label: item.doc.label, date: item.doc.check.date, amount, counted, note: note || null, ref: item.ref, edited: Boolean(item.edited), original: item.original ?? null };
 }
 
 /**
@@ -571,6 +596,11 @@ function evaluateCase(input = {}) {
       const id = `${file.id}#${d.index ?? 0}`;
       const check = checkDocument(d, asOf, settings, reviews[id]);
       const evidence = applyEdits(collect(d.document_type, d.status === "ok" ? d.data || {} : {}), d.figureEdits || {});
+      if (input.selection) {
+        // Only the lines the reviewer confirmed take part; everything else is left out.
+        const keep = new Set(input.selection[id] || []);
+        for (const kind of Object.keys(evidence)) evidence[kind] = evidence[kind].filter((i) => keep.has(i.ref));
+      }
       const feeds = templates.get(d.document_type)?.feeds || [];
       docs.push({ id, filename: r.filename || file.id, label: d.label || d.document_type, type: d.document_type, pages: d.pages || [], feeds, check, evidence, canApprove: d.status === "ok" });
     }

@@ -74,6 +74,7 @@ function evaluateDocuments(analyses, options = {}) {
     files: analyses,
     reviews: options.reviews,
     manual: options.manual,
+    selection: options.selection,
   });
   return buildOutput(analyses, evaluation);
 }

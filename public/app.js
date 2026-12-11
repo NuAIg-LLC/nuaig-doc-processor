@@ -69,7 +69,9 @@ function newHousehold(fields) {
     figDraft: {}, // documentId -> { ref: value | null } typed but not verified yet
     used: new Set(), // field keys the reviewer has brought into the record
     ticking: new Set(), // field keys ticked but not yet submitted
-    tickLines: new Set(), // individual line items ticked: "key::docId::ref"
+    tickLines: new Set(), // line items ticked, waiting for Confirm: "key::docId::ref"
+    confirmedLines: new Set(), // line items the reviewer confirmed into the record
+    confirmed: null, // the engine's answer using only the confirmed lines
     recordTab: null, // the feature tab open in the record's tick-off box
     rules: defaultRules(),
     base: null, // what the rules say on their own
@@ -412,7 +414,8 @@ const reviewable = (c) => (c.base?.documents || []).filter((d) => d.extractedFie
 /** Only passed documents must be decided; the rest count only if approved. */
 const waitingDocs = (c) => reviewable(c).filter((d) => d.decision === "accepted" && !c.decisions[d.id]);
 const anyApproved = (c) => reviewable(c).some((d) => c.decisions[d.id] === "approve");
-const used = (c, key) => c.used.has(key);
+const used = (c, key) => [...c.confirmedLines].some((id) => id.startsWith(`${key}::`));
+const usedCount = (c) => FIELD_KEYS.filter((k) => used(c, k)).length;
 
 function stageOf(c) {
   if (c.verifiedAt) return "verified";
@@ -431,10 +434,8 @@ function offeredFigures(c) {
   if (!c.current) return [];
   const out = [];
   for (const key of FIELD_KEYS) {
-    const f = c.current.qualification.fields[key];
-    if (!f || f.value === null || f.value === undefined || used(c, key)) continue;
-    const files = [...new Set(f.sources.filter((s) => s.counted && c.decisions[s.documentId] === "approve").map((s) => s.filename))];
-    if (files.length) out.push({ key, label: f.label, value: f.value, files });
+    const lines = lineItems(c, key).filter((l) => l.counted && !l.confirmed);
+    if (lines.length) out.push({ key, label: c.current.qualification.fields[key].label, value: null, files: [...new Set(lines.map((l) => l.file))] });
   }
   return out;
 }
@@ -497,7 +498,7 @@ function journey(c, active) {
         ? "Verified"
         : offeredFigures(c).length
           ? `${offeredFigures(c).length} figures to confirm`
-          : c.used.size
+          : usedCount(c)
             ? "Entered, not yet verified"
             : blockedFigures(c).length
               ? "Waiting on the documents"
@@ -832,9 +833,11 @@ function removeFile(c, id) {
 /** Anything that can change a figure withdraws an earlier verification. */
 function caseChanged(c) {
   c.verifiedAt = null;
-  c.used = new Set(); // figures are chosen again after a change
+  c.used = new Set();
   c.ticking = new Set();
-  c.tickLines = new Set();
+  c.tickLines = new Set(); // lines are chosen again after a change
+  c.confirmedLines = new Set();
+  c.confirmed = null;
 }
 
 async function post(body) {
@@ -873,8 +876,18 @@ async function evaluate(c) {
       else if (mineDecision === "approve" && d.decision !== "accepted") reviews[d.id] = "approve";
     }
     const current = await post({ ...common, reviews });
+    // What the record shows: the answer using only the lines the reviewer confirmed.
+    let confirmed = null;
+    if (c.confirmedLines.size) {
+      const selection = {};
+      for (const id of c.confirmedLines) {
+        const [, docId, ref] = id.split("::");
+        (selection[docId] ||= []).push(ref);
+      }
+      confirmed = await post({ ...common, reviews, selection });
+    }
     if (mine !== c.evalSeq) return; // a newer request is on its way
-    Object.assign(c, { base, current, error: null });
+    Object.assign(c, { base, current, confirmed, error: null });
   } catch (e) {
     if (mine !== c.evalSeq) return;
     c.error = e.message;
@@ -916,12 +929,17 @@ function reopen(c, id) {
   evaluate(c);
 }
 
+/** Bring every counted line of these features into the record, or take them all out. */
 function setUsed(c, keys, on) {
-  for (const k of keys) (on ? c.used.add(k) : c.used.delete(k));
-  for (const k of keys) c.ticking.delete(k);
+  for (const k of keys) {
+    for (const l of lineItems(c, k)) {
+      if (on && l.counted) c.confirmedLines.add(l.id);
+      if (!on && l.key === k) c.confirmedLines.delete(l.id);
+    }
+  }
   for (const line of [...c.tickLines]) if (keys.includes(line.split("::")[0])) c.tickLines.delete(line);
   c.verifiedAt = null;
-  render();
+  evaluate(c);
 }
 
 /* ───────────────────────── navigation ───────────────────────── */
@@ -1252,7 +1270,7 @@ function renderNew() {
 /* ───────────────────────── household ───────────────────────── */
 
 function renderHousehold(c) {
-  const f = (key) => c.current?.qualification.fields[key];
+  const f = (key) => c.confirmed?.qualification.fields[key];
   const live = (key) => (used(c, key) ? f(key)?.value ?? null : null);
   const assets = [live("liquidAssets"), live("homeEquity")].filter((v) => typeof v === "number");
 
@@ -1285,11 +1303,11 @@ function renderHousehold(c) {
       Panel(
         {
           title: "At a glance",
-          description: c.used.size
+          description: usedCount(c)
             ? `From ${reviewable(c).length} documents, read ${formatDate(c.createdAt)}`
             : "Nothing brought into the record yet",
         },
-        c.used.size
+        usedCount(c)
           ? Facts([
               { label: "Total assets", value: assets.length ? dollars(assets.reduce((a, b) => a + b, 0)) : "—" },
               { label: "Monthly income", value: shown("monthlyIncome", live("monthlyIncome")) },
@@ -2432,28 +2450,16 @@ function canVerify(c) {
   if (busy(c)) return "Wait until every file has been read.";
   if (waitingDocs(c).length) return "Confirm or reject the documents that passed first.";
   if (!anyApproved(c)) return "Confirm at least one document.";
-  if (offeredFigures(c).length) return "Tick off the figures waiting to be confirmed.";
-  if (!c.used.size) return "No figure has been brought into the record.";
+  if (!usedCount(c)) return "Confirm at least one item first.";
   return null;
 }
 
 function recordLine(c, key) {
-  const f = c.current.qualification.fields[key];
-  const on = used(c, key);
-  // Nothing is shown until a document carrying it has been verified in the review.
-  const verified = on || offeredFigures(c).some((o) => o.key === key);
-  const value = !verified || f.value === null || f.value === undefined ? null : f.value;
-  const counted = f.sources.filter((s) => s.counted);
-  const files = [...new Set(counted.map((s) => s.filename))];
-
-  const source =
-    f.status === "manual"
-      ? "Entered by you"
-      : files.length === 0
-        ? "Not found in any document"
-        : files.length === 1
-          ? "From a document"
-          : `From ${files.length} documents`;
+  const f = used(c, key) ? c.confirmed?.qualification.fields[key] : null;
+  const value = !f || f.value === null || f.value === undefined ? null : f.value;
+  const files = f ? [...new Set(f.sources.filter((s) => s.counted).map((s) => s.filename))] : [];
+  const label = c.current.qualification.fields[key].label;
+  const unit = MONEY_FIELDS.has(key) ? "Dollars" : key === "medicaidStatus" ? "Status" : "Months";
 
   return h(
     "li",
@@ -2461,52 +2467,27 @@ function recordLine(c, key) {
     h(
       "div",
       { class: "min-w-0" },
-      h("p", { class: "text-[12.5px] font-semibold break-words" }, f.label),
-      value === null
-        ? null
-        : h(
-            "p",
-            { class: "mt-0.5 text-[11px] text-[var(--sp-ink-3)]" },
-            [MONEY_FIELDS.has(key) ? "Dollars" : key === "medicaidStatus" ? "Status" : "Months", ...(f.notes || []).slice(0, 1)].join(" · "),
-          ),
+      h("p", { class: "text-[12.5px] font-semibold break-words" }, label),
+      value === null ? null : h("p", { class: "mt-0.5 text-[11px] text-[var(--sp-ink-3)]" }, unit),
     ),
     h(
       "p",
       { class: "font-mono text-[13px] font-bold tabular-nums sm:text-right" },
-      value === null
-        ? h("span", { class: "text-[var(--sp-ink-3)]", "aria-label": "Not found" }, "—")
-        : on
-          ? shown(key, value)
-          : h("span", { class: "text-[var(--sp-ink-3)]" }, shown(key, value)),
+      value === null ? h("span", { class: "text-[var(--sp-ink-3)]", "aria-label": "Not confirmed" }, "—") : shown(key, value),
     ),
     value === null
       ? h("div")
       : h(
-      "div",
-      { class: "min-w-0 sm:text-right" },
-      h(
-        "p",
-        { class: "text-[11px] text-[var(--sp-ink-3)]" },
-        source,
-        files.length ? h("span", { class: "font-mono" }, ` · ${files.join(", ")}`) : null,
-      ),
-      h(
-        "p",
-        { class: on ? "mt-0.5 text-[11px] font-semibold text-[var(--sp-good)]" : "mt-0.5 text-[11px] font-semibold text-[var(--sp-warn)]" },
-        on ? "Confirmed" : value === null ? "Nothing to confirm" : "Not confirmed",
-      ),
-      on
-        ? h(
+          "div",
+          { class: "min-w-0 sm:text-right" },
+          h("p", { class: "text-[11px] text-[var(--sp-ink-3)]" }, `${files.length === 1 ? "From a document" : `From ${files.length} documents`} · `, h("span", { class: "font-mono" }, files.join(", "))),
+          h("p", { class: "mt-0.5 text-[11px] font-semibold text-[var(--sp-good)]" }, "Confirmed"),
+          h(
             "button",
-            {
-              type: "button",
-              class: "mt-0.5 text-[11px] text-[var(--sp-ink-4)] underline underline-offset-2 hover:text-[var(--sp-ink-2)]",
-              onclick: () => setUsed(c, [key], false),
-            },
+            { type: "button", class: "mt-0.5 text-[11px] text-[var(--sp-ink-4)] underline underline-offset-2 hover:text-[var(--sp-ink-2)]", onclick: () => setUsed(c, [key], false) },
             "Take it back out",
-          )
-        : null,
-    ),
+          ),
+        ),
   );
 }
 
@@ -2576,11 +2557,11 @@ function renderRecord(c) {
         ? h(
             "div",
             { class: "mb-4 rounded-[13px] border border-[var(--sp-good-soft)] bg-[var(--sp-good-soft)] px-4 py-3" },
-            h("p", { class: "text-[12.5px] font-bold text-[var(--sp-good)]" }, "Ready to verify"),
+            h("p", { class: "text-[12.5px] font-bold text-[var(--sp-good)]" }, "Ready to save"),
             h(
               "p",
               { class: "mt-1 text-[12px] leading-relaxed text-[var(--sp-ink-2)]" },
-              "Every document has been decided and every figure they produced has been confirmed. Verifying is the last act, at the foot of this screen.",
+              "Every document has been decided and the items you confirmed are in the table below. Anything you did not confirm is left out.",
             ),
           )
         : h(
@@ -2590,12 +2571,10 @@ function renderRecord(c) {
             h(
               "p",
               { class: "mt-1 text-[12px] leading-relaxed text-[var(--sp-ink-2)]" },
-              offered.length
-                ? `${offered.length} figure${offered.length === 1 ? " is" : "s are"} waiting for you to tick ${offered.length === 1 ? "it" : "them"} off against the documents ${offered.length === 1 ? "it" : "they"} came from.`
-                : stopped,
+              stopped,
             ),
-            offered.length ? h("div", { class: "mt-3 border-t border-[var(--sp-warn-line)] pt-3" }, confirmFigures(c, offered)) : null,
           ),
+    confirmFigures(c),
     errors
       ? h(
           "div",
@@ -2624,7 +2603,7 @@ function renderRecord(c) {
  * Nothing is ticked by default. A list of pre-ticked figures with an Accept
  * button is a list nobody reads.
  */
-/** The individual lines behind each offered figure, from documents that were verified. */
+/** The individual lines behind a feature, from documents the reviewer verified. */
 function lineItems(c, key) {
   const f = c.current.qualification.fields[key];
   return f.sources
@@ -2635,169 +2614,180 @@ function lineItems(c, key) {
       const net = s.counted && s.net != null ? s.net : gross;
       const note = s.note || "";
       const colon = note.indexOf(": ");
-      const why = colon > 0 && (note.indexOf("(") === -1 || colon < note.indexOf("(")) ? note.slice(colon + 2) : note;
+      const split = colon > 0 && (note.indexOf("(") === -1 || colon < note.indexOf("("));
+      const name = split ? note.slice(0, colon) : note;
+      const why = split ? note.slice(colon + 2) : "";
       const parts = [];
       if (!s.counted) parts.push(whyNotCounted(c, doc, s));
-      else if (net !== gross) parts.push(`Statement ${shown(key, gross, true)}, counted at ${shown(key, net, true)} (${why.replace(/^balance /, "reduced: balance ")})`);
-      else parts.push(why ? `Counted in full · ${why}` : "Counted in full");
-      if (s.edited && s.originalAmount != null) parts.push(`edited by you, was ${shown(key, s.originalAmount, true)}`);
+      else if (net !== gross) parts.push("Statement " + shown(key, gross, true) + ", counted at " + shown(key, net, true) + " (" + why.replace(/^balance /, "reduced: balance ") + ")");
+      else if (split && why) parts.push("Counted in full · " + why);
+      else parts.push("Counted in full");
+      if (s.edited && s.originalAmount != null) parts.push("edited by you, was " + shown(key, s.originalAmount, true));
       const shownKey = key === "monthsSinceLargestTransfer" ? "recentTransfers" : key;
-      return { id: `${key}::${s.documentId}::${s.ref}`, key, shownKey, file: s.filename, counted: s.counted, value: s.counted ? net : gross, text: parts.join(" · ") };
+      const id = key + "::" + s.documentId + "::" + s.ref;
+      return { id, key, shownKey, kind: s.kind || "Item", name: name || s.kind || "Item", file: s.filename, counted: s.counted, confirmed: c.confirmedLines.has(id), value: s.counted ? net : gross, text: parts.join(" · ") };
     });
 }
 
-function confirmFigures(c, offered) {
-  const keys = offered.map((i) => i.key);
-  const lines = Object.fromEntries(keys.map((k) => [k, lineItems(c, k)]));
-  // A feature is ready to bring in when every line that counts has been ticked.
-  const sync = (key) => {
-    const must = lines[key].filter((l) => l.counted);
-    if (must.length && must.every((l) => c.tickLines.has(l.id))) c.ticking.add(key);
-    else c.ticking.delete(key);
+/**
+ * The record's tick-off box: one tab per feature (Income, Assets, ...), a card for every
+ * line from every verified document, and a Confirm button for that tab alone.
+ */
+function confirmFigures(c) {
+  const keys = FIELD_ORDER.filter((k) => lineItems(c, k).length);
+  if (!keys.length) return null;
+  if (!keys.includes(c.recordTab)) c.recordTab = keys[0];
+  const key = c.recordTab;
+  const lines = lineItems(c, key);
+  const pending = lines.filter((l) => !l.confirmed);
+  const picked = pending.filter((l) => c.tickLines.has(l.id));
+  const addedCount = lines.filter((l) => l.confirmed).length;
+  const field = c.current.qualification.fields[key];
+  const mine = used(c, key) ? c.confirmed?.qualification.fields[key] : null;
+
+  const confirmSelected = () => {
+    for (const l of picked) {
+      c.confirmedLines.add(l.id);
+      c.tickLines.delete(l.id);
+    }
+    c.verifiedAt = null;
+    evaluate(c);
   };
 
-  const tickAll = (key) => {
-    const must = lines[key].filter((l) => l.counted);
-    const all = must.every((l) => c.tickLines.has(l.id));
-    for (const l of must) (all ? c.tickLines.delete(l.id) : c.tickLines.add(l.id));
-    sync(key);
-    render();
-  };
-
-  // One tab per feature, one card per value from each document underneath (the v4 tab design).
-  const tabbedFeatures = () => {
-    if (!keys.includes(c.recordTab)) c.recordTab = keys[0];
-    const key = c.recordTab;
-    const own = lines[key];
-    const countedLines = own.filter((l) => l.counted);
-    const done = countedLines.filter((l) => c.tickLines.has(l.id)).length;
-    const ready = countedLines.length > 0 && done === countedLines.length;
-    const field = c.current.qualification.fields[key];
-
-    const tab = (k) => {
-      const mine = lines[k].filter((l) => l.counted);
-      const all = mine.length > 0 && mine.every((l) => c.tickLines.has(l.id));
-      const on = k === key;
-      return h(
-        "button",
-        {
-          type: "button",
-          role: "tab",
-          "aria-selected": String(on),
-          "data-key": `featuretab:${k}`,
-          class: on
-            ? "grid max-w-[16rem] flex-none grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 rounded-t-[10px] border border-b-0 border-[var(--sp-line)] bg-[var(--sp-canvas)] px-3 py-2 text-left shadow-[inset_0_2px_0_var(--sp-accent)]"
-            : "grid max-w-[16rem] flex-none grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 rounded-t-[10px] border border-b-0 border-transparent px-3 py-2 text-left hover:bg-[var(--sp-canvas)]/60",
-          onclick: () => {
-            c.recordTab = k;
-            render();
-          },
-        },
-        h(
-          "span",
-          {
-            class: all
-              ? "row-span-2 grid h-[22px] w-[22px] place-items-center rounded-full bg-[var(--sp-good-soft)] text-[12px] font-extrabold text-[var(--sp-good)]"
-              : "row-span-2 grid h-[22px] w-[22px] place-items-center rounded-full bg-[var(--sp-warn-soft)] text-[12px] font-extrabold text-[var(--sp-warn)]",
-          },
-          all ? "✓" : "•",
-        ),
-        h("span", { class: "truncate text-[12.5px] font-bold" }, c.current.qualification.fields[k].label),
-        h("small", { class: "truncate text-[11px] text-[var(--sp-ink-3)]" }, `${mine.filter((l) => c.tickLines.has(l.id)).length} of ${mine.length} ticked`),
-      );
-    };
-
+  const tab = (k) => {
+    const all = lineItems(c, k);
+    const on = k === key;
+    const done = all.filter((l) => l.confirmed).length;
     return h(
-      "div",
-      { class: "overflow-hidden rounded-[13px] border border-[var(--sp-line)] bg-[var(--sp-canvas)]" },
-      h("div", { role: "tablist", class: "flex gap-1.5 overflow-x-auto border-b border-[var(--sp-line)] bg-[var(--sp-raise)] px-2.5 pt-2.5" }, ...keys.map(tab)),
+      "button",
+      {
+        type: "button",
+        role: "tab",
+        "aria-selected": String(on),
+        "data-key": "featuretab:" + k,
+        class: on
+          ? "grid max-w-[16rem] flex-none grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 rounded-t-[10px] border border-b-0 border-[var(--sp-line)] bg-[var(--sp-canvas)] px-3 py-2 text-left shadow-[inset_0_2px_0_var(--sp-accent)]"
+          : "grid max-w-[16rem] flex-none grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 rounded-t-[10px] border border-b-0 border-transparent px-3 py-2 text-left hover:bg-[var(--sp-canvas)]/60",
+        onclick: () => {
+          c.recordTab = k;
+          render();
+        },
+      },
       h(
-        "div",
-        { role: "tabpanel", class: "grid gap-3 p-4" },
-        h(
-          "div",
-          { class: "flex flex-wrap items-center justify-between gap-2" },
-          h(
-            "div",
-            {},
-            h("h4", { class: "text-[14px] font-extrabold tracking-[-0.01em]" }, field.label),
-            h(
-              "p",
-              { class: "text-[11.5px] text-[var(--sp-ink-3)]" },
-              `${done} of ${countedLines.length} counted value${countedLines.length === 1 ? "" : "s"} ticked · total ${shown(key, field.value, true)}`,
-            ),
-          ),
-          h("button", { type: "button", class: "text-[11.5px] font-bold text-[var(--sp-accent-ink)] hover:underline", onclick: () => tickAll(key) }, ready ? "Clear" : "Tick all"),
-        ),
-        h(
-          "div",
-          { class: "grid gap-2 sm:grid-cols-2" },
-          ...own.map((l) =>
-            h(
-              "label",
-              {
-                class: l.counted
-                  ? "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-[11px] border border-[var(--sp-line)] bg-[var(--sp-canvas)] px-3 py-2.5 hover:border-[var(--sp-ink-4)]"
-                  : "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-[11px] border border-dashed border-[var(--sp-line)] bg-[var(--sp-canvas)] px-3 py-2.5 hover:border-[var(--sp-ink-4)]",
-              },
-              // Every card can be ticked, counted or not.
-              h("input", {
-                type: "checkbox",
-                class: "mt-[1px] h-4 w-4 shrink-0 accent-[var(--sp-accent)]",
-                checked: c.tickLines.has(l.id),
-                "data-key": `tick:${l.id}`,
-                onchange: (e) => {
-                  if (e.target.checked) c.tickLines.add(l.id);
-                  else c.tickLines.delete(l.id);
-                  sync(key);
-                  render();
-                },
-              }),
-              h(
-                "span",
-                { class: "min-w-0" },
-                h("span", { class: "block font-mono text-[10.5px] leading-snug break-words text-[var(--sp-ink-3)]" }, l.file),
-                h("span", { class: "mt-1 block text-[11.5px] leading-relaxed break-words text-[var(--sp-ink-2)]" }, l.text),
-              ),
-              h("span", { class: "pl-2 text-right font-mono text-[12.5px] font-semibold whitespace-nowrap tabular-nums" }, shown(l.shownKey, l.value, true)),
-            ),
-          ),
-        ),
+        "span",
+        {
+          class: done
+            ? "row-span-2 grid h-[22px] w-[22px] place-items-center rounded-full bg-[var(--sp-good-soft)] text-[12px] font-extrabold text-[var(--sp-good)]"
+            : "row-span-2 grid h-[22px] w-[22px] place-items-center rounded-full bg-[var(--sp-warn-soft)] text-[12px] font-extrabold text-[var(--sp-warn)]",
+        },
+        done ? "✓" : "•",
       ),
+      h("span", { class: "truncate text-[12.5px] font-bold" }, c.current.qualification.fields[k].label),
+      h("small", { class: "truncate text-[11px] text-[var(--sp-ink-3)]" }, done + " of " + all.length + " added to the record"),
     );
   };
 
-  return h(
-    "form",
-    {
-      class: "grid gap-3",
-      onsubmit: (e) => {
-        e.preventDefault();
-        setUsed(c, [...c.ticking], true);
-      },
-    },
+  const card = (l) =>
     h(
-      "p",
-      { class: "max-w-[76ch] text-[12px] leading-relaxed text-[var(--sp-ink-2)]" },
-      "Each card is one value from one document. Tick every counted value you have checked against its document. A feature is brought in when all of its counted values are ticked. Every approved value is listed on its own, so look for repeats yourself. Cards marked Not counted were left out of the total, and say why; you can still tick them.",
-    ),
-    tabbedFeatures(),
+      "label",
+      {
+        class: l.confirmed
+          ? "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-[11px] border border-[var(--sp-good)] bg-[var(--sp-good-soft)] px-3 py-2.5"
+          : l.counted
+            ? "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-[11px] border border-[var(--sp-line)] bg-[var(--sp-canvas)] px-3 py-2.5 hover:border-[var(--sp-ink-4)]"
+            : "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-[11px] border border-dashed border-[var(--sp-line)] bg-[var(--sp-canvas)] px-3 py-2.5 hover:border-[var(--sp-ink-4)]",
+      },
+      h("input", {
+        type: "checkbox",
+        class: "mt-[1px] h-4 w-4 shrink-0 accent-[var(--sp-accent)]",
+        checked: l.confirmed || c.tickLines.has(l.id),
+        disabled: l.confirmed,
+        "data-key": "tick:" + l.id,
+        onchange: (e) => {
+          if (e.target.checked) c.tickLines.add(l.id);
+          else c.tickLines.delete(l.id);
+          render();
+        },
+      }),
+      h(
+        "span",
+        { class: "min-w-0" },
+        h(
+          "span",
+          { class: "flex flex-wrap items-center gap-1.5" },
+          h("span", { class: "rounded-md bg-[var(--sp-accent-soft)] px-1.5 py-[2px] font-mono text-[9.5px] font-semibold tracking-[0.04em] text-[var(--sp-accent-ink)] uppercase" }, l.kind),
+          l.confirmed ? h("span", { class: "rounded-md bg-[var(--sp-good-soft)] px-1.5 py-[2px] font-mono text-[9.5px] font-semibold text-[var(--sp-good)]" }, l.counted ? "Added to the record" : "Reviewed, not added") : null,
+          !l.counted && !l.confirmed ? h("span", { class: "rounded-md bg-[var(--sp-raise)] px-1.5 py-[2px] font-mono text-[9.5px] font-semibold text-[var(--sp-ink-3)]" }, "Not counted") : null,
+        ),
+        h("span", { class: "mt-1 block text-[12.5px] font-semibold break-words" }, l.name),
+        h("span", { class: "mt-0.5 block text-[11.5px] leading-relaxed break-words text-[var(--sp-ink-2)]" }, l.text),
+        h("span", { class: "mt-0.5 block font-mono text-[10.5px] leading-snug break-words text-[var(--sp-ink-3)]" }, l.file),
+        l.confirmed
+          ? h(
+              "button",
+              {
+                type: "button",
+                class: "mt-1 text-[11px] text-[var(--sp-ink-3)] underline underline-offset-2 hover:text-[var(--sp-ink)]",
+                onclick: (e) => {
+                  e.preventDefault();
+                  c.confirmedLines.delete(l.id);
+                  c.verifiedAt = null;
+                  evaluate(c);
+                },
+              },
+              "Take it back out",
+            )
+          : null,
+      ),
+      h("span", { class: "pl-2 text-right font-mono text-[12.5px] font-semibold whitespace-nowrap tabular-nums" }, shown(l.shownKey, l.value, true)),
+    );
+
+  return h(
+    "div",
+    { class: "mb-4 overflow-hidden rounded-[13px] border border-[var(--sp-line)] bg-[var(--sp-canvas)]" },
+    h("div", { role: "tablist", class: "flex gap-1.5 overflow-x-auto border-b border-[var(--sp-line)] bg-[var(--sp-raise)] px-2.5 pt-2.5" }, ...keys.map(tab)),
     h(
       "div",
-      { class: "flex flex-wrap items-center gap-2" },
+      { role: "tabpanel", class: "grid gap-3 p-4" },
       h(
-        "button",
-        { type: "submit", class: `justify-self-start ${BTN_QUIET}`, disabled: c.ticking.size === 0 },
-        c.ticking.size ? `Confirm the ${c.ticking.size} ticked` : "Confirm the ticked figures",
+        "div",
+        { class: "flex flex-wrap items-center justify-between gap-2" },
+        h(
+          "div",
+          {},
+          h("h4", { class: "text-[14px] font-extrabold tracking-[-0.01em]" }, field.label),
+          h(
+            "p",
+            { class: "text-[11.5px] text-[var(--sp-ink-3)]" },
+            "Tick the items to add, then confirm. " + addedCount + " of " + lines.length + " added" + (mine && mine.value !== null && mine.value !== undefined ? " · in the record: " + shown(key, mine.value, true) : ""),
+          ),
+        ),
+        pending.length
+          ? h(
+              "button",
+              {
+                type: "button",
+                class: "text-[11.5px] font-bold text-[var(--sp-accent-ink)] hover:underline",
+                onclick: () => {
+                  const all = pending.every((l) => c.tickLines.has(l.id));
+                  for (const l of pending) (all ? c.tickLines.delete(l.id) : c.tickLines.add(l.id));
+                  render();
+                },
+              },
+              pending.every((l) => c.tickLines.has(l.id)) ? "Clear" : "Tick all",
+            )
+          : null,
       ),
+      h("div", { class: "grid gap-2 sm:grid-cols-2" }, ...lines.map(card)),
       h(
-        "button",
-        {
-          type: "button",
-          class: "text-[11.5px] font-bold text-[var(--sp-accent-ink)] hover:underline",
-          onclick: () => setUsed(c, keys, true),
-        },
-        `Confirm all ${offered.length}`,
+        "div",
+        { class: "flex flex-wrap items-center gap-2 border-t border-[var(--sp-line-soft)] pt-3" },
+        h(
+          "button",
+          { type: "button", class: BTN_PRIMARY, "data-key": "record:confirm-tab", disabled: picked.length === 0, onclick: confirmSelected },
+          picked.length ? "Confirm the selected items (" + picked.length + ")" : "Confirm the selected items",
+        ),
+        pending.length === 0 ? h("span", { class: "text-[11.5px] text-[var(--sp-good)] font-semibold" }, "Everything here has been added.") : null,
       ),
     ),
   );

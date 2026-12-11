@@ -100,13 +100,13 @@ app.post("/api/analyze-sample/:set/:name", upload.none(), (req, res) => {
 /** Recalculate from the analyses the browser holds. No AI calls. */
 app.post("/api/evaluate", express.json({ limit: "40mb" }), (req, res, next) => {
   try {
-    const { analyses, asOfDate, settings, reviews, manual } = req.body || {};
+    const { analyses, asOfDate, settings, reviews, manual, selection } = req.body || {};
     if (!Array.isArray(analyses) || analyses.some((a) => !a || typeof a.id !== "string" || !a.result)) {
       throw new InputError('Send "analyses" as a list.');
     }
     if (analyses.length > config.maxFiles) throw new InputError(`The limit is ${config.maxFiles} documents.`);
     res.set("Cache-Control", "no-store");
-    res.json(evaluateDocuments(analyses, { asOfDate, settings, reviews, manual }));
+    res.json(evaluateDocuments(analyses, { asOfDate, settings, reviews, manual, selection }));
   } catch (e) {
     next(e);
   }
