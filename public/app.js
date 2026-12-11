@@ -2482,11 +2482,13 @@ function recordLine(c, key) {
           { class: "min-w-0 sm:text-right" },
           h("p", { class: "text-[11px] text-[var(--sp-ink-3)]" }, `${files.length === 1 ? "From a document" : `From ${files.length} documents`} · `, h("span", { class: "font-mono" }, files.join(", "))),
           h("p", { class: "mt-0.5 text-[11px] font-semibold text-[var(--sp-good)]" }, "Confirmed"),
-          h(
-            "button",
-            { type: "button", class: "mt-0.5 text-[11px] text-[var(--sp-ink-4)] underline underline-offset-2 hover:text-[var(--sp-ink-2)]", onclick: () => setUsed(c, [key], false) },
-            "Take it back out",
-          ),
+          c.verifiedAt
+            ? null
+            : h(
+                "button",
+                { type: "button", class: "mt-0.5 text-[11px] text-[var(--sp-ink-4)] underline underline-offset-2 hover:text-[var(--sp-ink-2)]", onclick: () => setUsed(c, [key], false) },
+                "Take it back out",
+              ),
         ),
   );
 }
@@ -2639,6 +2641,7 @@ function confirmFigures(c) {
   if (!keys.includes(c.recordTab)) c.recordTab = keys[0];
   const key = c.recordTab;
   const lines = lineItems(c, key);
+  const locked = Boolean(c.verifiedAt); // a saved record cannot be edited until it is reopened
   const pending = lines.filter((l) => !l.confirmed);
   const picked = pending.filter((l) => c.tickLines.has(l.id));
   const addedCount = lines.filter((l) => l.confirmed).length;
@@ -2701,7 +2704,7 @@ function confirmFigures(c) {
         type: "checkbox",
         class: "mt-[1px] h-4 w-4 shrink-0 accent-[var(--sp-accent)]",
         checked: l.confirmed || c.tickLines.has(l.id),
-        disabled: l.confirmed,
+        disabled: l.confirmed || locked,
         "data-key": "tick:" + l.id,
         onchange: (e) => {
           if (e.target.checked) c.tickLines.add(l.id);
@@ -2722,7 +2725,7 @@ function confirmFigures(c) {
         h("span", { class: "mt-1 block text-[12.5px] font-semibold break-words" }, l.name),
         h("span", { class: "mt-0.5 block text-[11.5px] leading-relaxed break-words text-[var(--sp-ink-2)]" }, l.text),
         h("span", { class: "mt-0.5 block font-mono text-[10.5px] leading-snug break-words text-[var(--sp-ink-3)]" }, l.file),
-        l.confirmed
+        l.confirmed && !locked
           ? h(
               "button",
               {
@@ -2759,10 +2762,10 @@ function confirmFigures(c) {
           h(
             "p",
             { class: "text-[11.5px] text-[var(--sp-ink-3)]" },
-            "Tick the items to add, then confirm. " + addedCount + " of " + lines.length + " added" + (mine && mine.value !== null && mine.value !== undefined ? " · in the record: " + shown(key, mine.value, true) : ""),
+            (c.verifiedAt ? "The record is saved. Reopen it to change anything. " : "Select the items to use, then press the button. ") + addedCount + " of " + lines.length + " added" + (mine && mine.value !== null && mine.value !== undefined ? " · in the record: " + shown(key, mine.value, true) : ""),
           ),
         ),
-        pending.length
+        pending.length && !locked
           ? h(
               "button",
               {
@@ -2774,7 +2777,7 @@ function confirmFigures(c) {
                   render();
                 },
               },
-              pending.every((l) => c.tickLines.has(l.id)) ? "Clear" : "Tick all",
+              pending.every((l) => c.tickLines.has(l.id)) ? "Clear" : "Select all",
             )
           : null,
       ),
@@ -2784,10 +2787,10 @@ function confirmFigures(c) {
         { class: "flex flex-wrap items-center gap-2 border-t border-[var(--sp-line-soft)] pt-3" },
         h(
           "button",
-          { type: "button", class: BTN_PRIMARY, "data-key": "record:confirm-tab", disabled: picked.length === 0, onclick: confirmSelected },
-          picked.length ? "Confirm the selected items (" + picked.length + ")" : "Confirm the selected items",
+          { type: "button", class: BTN_PRIMARY, "data-key": "record:confirm-tab", disabled: picked.length === 0 || locked, onclick: confirmSelected },
+          picked.length ? "Use the selected items (" + picked.length + ")" : "Use the selected items",
         ),
-        pending.length === 0 ? h("span", { class: "text-[11.5px] text-[var(--sp-good)] font-semibold" }, "Everything here has been added.") : null,
+        pending.length === 0 && !locked ? h("span", { class: "text-[11.5px] text-[var(--sp-good)] font-semibold" }, "Everything here has been added.") : null,
       ),
     ),
   );
