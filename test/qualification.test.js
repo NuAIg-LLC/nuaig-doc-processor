@@ -49,17 +49,18 @@ test("two different income sources are added", () => {
   assert.strictEqual(field(r, "monthlyIncome").status, "confirmed");
 });
 
-test("two months of salary slips count once, newest wins", () => {
+// Duplicate tracking is off (DEDUPE in aggregate.js): every approved line counts on its own and the reviewer spots repeats.
+test("two salary slips both count; nothing is merged", () => {
   const r = run([payStub("Acme Hardware", 1900, 1600, "2026-10-15"), payStub("Acme Hardware", 2000, 1700, "2026-11-15")]);
-  assert.strictEqual(field(r, "monthlyIncome").value, 2000);
+  assert.strictEqual(field(r, "monthlyIncome").value, 3900);
 });
 
-test("a salary slip and the matching bank deposit count once", () => {
+test("a salary slip and the matching bank deposit both count", () => {
   const r = run([
     payStub("Acme Hardware", 2000, 1700, "2026-11-15"),
     bank({ income: [{ source: "Payroll deposit", monthly_amount: 1700, is_net_of_deductions: true }] }),
   ]);
-  assert.strictEqual(field(r, "monthlyIncome").value, 2000);
+  assert.strictEqual(field(r, "monthlyIncome").value, 3700);
 });
 
 test("net basis uses take-home pay; biweekly pay is converted", () => {
@@ -88,20 +89,20 @@ test("a document held for review counts once approved", () => {
   assert.strictEqual(field(after, "monthlyIncome").value, 900);
 });
 
-test("liquid assets: latest statement per account, accounts added", () => {
+test("liquid assets: every statement line is added on its own", () => {
   const r = run([
     bank({ date: "2026-10-31", start: "2026-10-01", balance: 9999 }),
     bank({ balance: 4000 }),
     bank({ balance: 1500.5, number: "XXXX-5502" }),
   ]);
-  assert.strictEqual(field(r, "liquidAssets").value, 5500.5);
+  assert.strictEqual(field(r, "liquidAssets").value, 15499.5);
 });
 
-test("transfers: duplicates counted once; partial history is never confirmed", () => {
+test("transfers: each line counts on its own; partial history is never confirmed", () => {
   const gift = { date: "2026-11-09", amount: 12000, direction: "out", recipient: "Tyler", is_gift: "yes", lookback_relevant: true };
   const check = file("check", { payer: "Ruth Kessler", payee: "Tyler", date: "2026-11-10", amount_numeric: 12000, ...meta("2026-11-10") });
   const r = run([bank({ transfers: [gift] }), check]);
-  assert.strictEqual(field(r, "recentTransfers").value, 12000);
+  assert.strictEqual(field(r, "recentTransfers").value, 24000);
   assert.strictEqual(field(r, "recentTransfers").status, "needs_review");
   assert.strictEqual(field(r, "monthsSinceLargestTransfer").value, 0);
 });

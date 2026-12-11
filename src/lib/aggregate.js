@@ -36,7 +36,15 @@ function source(item, amount, counted, note, net = null) {
  * Group items that describe the same thing. Two items from one document are
  * always different things: a document does not list the same income twice.
  */
+/**
+ * Duplicate tracking is OFF for now: every approved line is kept and counted on its own, and the
+ * reviewer spots repeats on the Financial record. Set to true to bring back grouping (the same
+ * income, account, policy, loan or transfer seen in two documents counted once).
+ */
+const DEDUPE = false;
+
 function cluster(items, same) {
+  if (!DEDUPE) return items.map((item) => [item]);
   const groups = [];
   for (const item of items) {
     const group = groups.find((g) => g.every((o) => o.doc.id !== item.doc.id) && g.some((o) => same(o, item)));
@@ -102,7 +110,7 @@ function monthlyIncome(docs, settings) {
       notes.push(`Two documents dated ${lead.doc.check.date} give different amounts for ${lead.source}.`);
     }
     // Same kind of income as an official source, but nothing ties them together: do not add it.
-    const unsure = lead.rank < 5 && !payerTokens(lead.source).length &&
+    const unsure = DEDUPE && lead.rank < 5 && !payerTokens(lead.source).length &&
       counted.some((c) => c.category === lead.category && c.rank === 5 && c.doc.id !== lead.doc.id);
     if (unsure) {
       doubt = true;
@@ -225,7 +233,7 @@ function liquidAssets(docs, settings) {
       doubt = true;
       notes.push(`${lead.label} is marked approximate.`);
     }
-    if (!lead.number && counted.some((c) => c.accountType === lead.accountType && close(c.balance, lead.balance) && (!c.institution || !lead.institution || c.institution === lead.institution))) {
+    if (DEDUPE && !lead.number && counted.some((c) => c.accountType === lead.accountType && close(c.balance, lead.balance) && (!c.institution || !lead.institution || c.institution === lead.institution))) {
       doubt = true;
       sources.push(source(lead, lead.balance, false, `${lead.label}: possible duplicate (no account number), not added`));
       continue;

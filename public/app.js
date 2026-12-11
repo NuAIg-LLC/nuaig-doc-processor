@@ -2738,22 +2738,21 @@ function confirmFigures(c, offered) {
               {
                 class: l.counted
                   ? "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-[11px] border border-[var(--sp-line)] bg-[var(--sp-canvas)] px-3 py-2.5 hover:border-[var(--sp-ink-4)]"
-                  : "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-[11px] border border-dashed border-[var(--sp-line)] bg-[var(--sp-canvas)] px-3 py-2.5 opacity-75",
+                  : "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-[11px] border border-dashed border-[var(--sp-line)] bg-[var(--sp-canvas)] px-3 py-2.5 hover:border-[var(--sp-ink-4)]",
               },
-              l.counted
-                ? h("input", {
-                    type: "checkbox",
-                    class: "mt-[1px] h-4 w-4 shrink-0 accent-[var(--sp-accent)]",
-                    checked: c.tickLines.has(l.id),
-                    "data-key": `tick:${l.id}`,
-                    onchange: (e) => {
-                      if (e.target.checked) c.tickLines.add(l.id);
-                      else c.tickLines.delete(l.id);
-                      sync(key);
-                      render();
-                    },
-                  })
-                : h("span", { class: "mt-[1px] h-4 w-4 shrink-0 rounded-[4px] border border-dashed border-[var(--sp-ink-4)]", "aria-hidden": "true" }),
+              // Every card can be ticked, counted or not.
+              h("input", {
+                type: "checkbox",
+                class: "mt-[1px] h-4 w-4 shrink-0 accent-[var(--sp-accent)]",
+                checked: c.tickLines.has(l.id),
+                "data-key": `tick:${l.id}`,
+                onchange: (e) => {
+                  if (e.target.checked) c.tickLines.add(l.id);
+                  else c.tickLines.delete(l.id);
+                  sync(key);
+                  render();
+                },
+              }),
               h(
                 "span",
                 { class: "min-w-0" },
@@ -2780,7 +2779,7 @@ function confirmFigures(c, offered) {
     h(
       "p",
       { class: "max-w-[76ch] text-[12px] leading-relaxed text-[var(--sp-ink-2)]" },
-      "Each card is one value from one document. Tick every counted value you have checked against its document. A feature is brought in when all of its counted values are ticked. Cards marked Not counted show where a value was left out so it is not counted twice.",
+      "Each card is one value from one document. Tick every counted value you have checked against its document. A feature is brought in when all of its counted values are ticked. Every approved value is listed on its own, so look for repeats yourself. Cards marked Not counted were left out of the total, and say why; you can still tick them.",
     ),
     tabbedFeatures(),
     h(
