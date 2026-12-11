@@ -29,7 +29,7 @@ const config = {
   // OpenAI is the only language model; Azure is used for OCR only.
   llm: {
     openaiKey: process.env.OPENAI_API_KEY || "",
-    model: process.env.OPENAI_MODEL || "gpt-4o",
+    model: "gpt-4o", // fixed on purpose: every AI task uses gpt-4o, whatever OPENAI_MODEL says
     timeoutMs: 120000,
   },
 
