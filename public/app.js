@@ -2436,7 +2436,9 @@ function canVerify(c) {
 function recordLine(c, key) {
   const f = c.current.qualification.fields[key];
   const on = used(c, key);
-  const value = f.value === null || f.value === undefined ? null : f.value;
+  // Nothing is shown until a document carrying it has been verified in the review.
+  const verified = on || offeredFigures(c).some((o) => o.key === key);
+  const value = !verified || f.value === null || f.value === undefined ? null : f.value;
   const counted = f.sources.filter((s) => s.counted);
   const files = [...new Set(counted.map((s) => s.filename))];
 
@@ -2529,7 +2531,6 @@ function renderRecord(c) {
   }
 
   const offered = offeredFigures(c);
-  const blocked = blockedFigures(c);
   const stopped = canVerify(c);
   const errors = c.current.overview.errors;
 
@@ -2599,7 +2600,7 @@ function renderRecord(c) {
         )
       : null,
     recordList(c),
-    blocked.length ? h("section", { class: "mt-4" }, proposedFigures(c, blocked)) : null,
+    // Figures from documents nobody has verified are not shown here at all; they appear once the document is verified.
     c.verifiedAt
       ? h("p", { class: "mt-4 text-right text-[12px] font-semibold text-[var(--sp-good)]" }, `Saved ${formatDate(c.verifiedAt)}.`)
       : stopped
