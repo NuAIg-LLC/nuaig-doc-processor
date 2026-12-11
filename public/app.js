@@ -133,40 +133,20 @@ const FIELD_STATUS = {
  * numbers with a meaningless figure at the foot of it teaches people to
  * ignore the foot of every column.
  */
-const SECTIONS = [
-  {
-    title: "Income and support",
-    description: "What arrives every month, before the move.",
-    keys: ["monthlyIncome", "responsibleParty"],
-    total: true,
-  },
-  {
-    title: "Long-term-care insurance",
-    description: "Benefits care costs may be offset against.",
-    keys: ["monthlyLtcBenefit", "ltcMonthsRemaining"],
-    total: false,
-  },
-  {
-    title: "Assets",
-    description: "What the household holds today.",
-    keys: ["liquidAssets", "homeEquity"],
-    total: true,
-  },
-  {
-    title: "Medicaid look-back",
-    description: "Transfers the look-back period would reach.",
-    keys: ["recentTransfers", "monthsSinceLargestTransfer", "medicaidStatus"],
-    total: false,
-  },
-  {
-    title: "Care",
-    description: "How long the projection is to run for.",
-    keys: ["plannedLengthOfStay"],
-    total: false,
-  },
+const FIELD_ORDER = [
+  "monthlyIncome",
+  "liquidAssets",
+  "monthlyLtcBenefit",
+  "ltcMonthsRemaining",
+  "homeEquity",
+  "responsibleParty",
+  "recentTransfers",
+  "monthsSinceLargestTransfer",
+  "plannedLengthOfStay",
+  "medicaidStatus",
 ];
 
-const FIELD_KEYS = SECTIONS.flatMap((s) => s.keys);
+const FIELD_KEYS = FIELD_ORDER;
 
 const MONEY_FIELDS = new Set([
   "monthlyIncome",
@@ -588,7 +568,6 @@ function ProspectFrame(c, { step, title, description, actions }, ...children) {
         ),
         h("h1", { class: "mt-1 truncate text-[23px] leading-tight font-extrabold tracking-[-0.03em]" }, c.fullName),
       ),
-      actions ? h("div", { class: "flex items-center gap-2" }, actions) : null,
     ),
     h(
       "div",
@@ -661,6 +640,8 @@ function ProspectFrame(c, { step, title, description, actions }, ...children) {
             : null,
         ),
         ...children,
+        // The way on sits under the content, at the right, on every screen of the journey.
+        actions ? h("div", { class: "mt-5 flex flex-wrap items-center justify-end gap-2" }, actions) : null,
       ),
     ),
   );
@@ -2224,15 +2205,6 @@ function extractionAccuracy(d) {
     { class: "mb-3 flex flex-wrap items-center gap-2" },
     h("span", { class: "font-mono text-[9.5px] font-semibold tracking-[0.12em] text-[var(--sp-ink-3)] uppercase" }, "Extraction accuracy"),
     Chip([tone, o ? percent(o.average) : "Not available"]),
-    o
-      ? h(
-          "span",
-          { class: "text-[11.5px] leading-relaxed text-[var(--sp-ink-3)]" },
-          `${o.words.toLocaleString("en-US")} words read · ${o.lowWordPercent}% scored below 80%${
-            o.pages.length > 1 ? ` · by page: ${o.pages.map((p) => `${p.page}: ${percent(p.confidence)}`).join(", ")}` : ""
-          }`,
-        )
-      : null,
   );
 }
 
@@ -2354,22 +2326,18 @@ function sidePane(c, d) {
   const o = d.ocr;
   const reasons = d.decision === "accepted" ? [] : d.reasons || [];
 
+  // content-start: the rows keep a fixed gap however tall the pane is stretched to match the middle.
   return h(
     "div",
-    { class: "grid gap-2.5" },
+    { class: "grid content-start gap-2.5" },
     h(
       "dl",
-      { class: "grid gap-2.5 rounded-[13px] border border-[var(--sp-line)] bg-[var(--sp-canvas)] px-3.5 py-3" },
+      { class: "grid content-start gap-y-3 rounded-[13px] border border-[var(--sp-line)] bg-[var(--sp-canvas)] px-3.5 py-3" },
       Fact("Type", d.category === "other" ? d.documentLabel || "Other document" : d.categoryLabel),
       Fact("Status", docMark(c, d)[1]),
       Fact("Added", formatDate(entry?.at)),
       Fact("Dated", d.documentDate || "Not stated"),
-      Fact(
-        "Extraction accuracy",
-        o
-          ? `${percent(o.average)} · ${o.words.toLocaleString("en-US")} words · ${o.lowWordPercent}% below 80%`
-          : "Not available",
-      ),
+      Fact("Extraction accuracy", o ? percent(o.average) : "Not available"),
       d.confidence != null ? Fact("Type read at", percent(d.confidence)) : null,
     ),
     reasons.length || d.warnings.length
@@ -2487,22 +2455,26 @@ function recordLine(c, key) {
       "div",
       { class: "min-w-0" },
       h("p", { class: "text-[12.5px] font-semibold break-words" }, f.label),
-      h(
-        "p",
-        { class: "mt-0.5 text-[11px] text-[var(--sp-ink-3)]" },
-        [MONEY_FIELDS.has(key) ? "Dollars" : key === "medicaidStatus" ? "Status" : "Months", ...(f.notes || []).slice(0, 1)].join(" · "),
-      ),
+      value === null
+        ? null
+        : h(
+            "p",
+            { class: "mt-0.5 text-[11px] text-[var(--sp-ink-3)]" },
+            [MONEY_FIELDS.has(key) ? "Dollars" : key === "medicaidStatus" ? "Status" : "Months", ...(f.notes || []).slice(0, 1)].join(" · "),
+          ),
     ),
     h(
       "p",
       { class: "font-mono text-[13px] font-bold tabular-nums sm:text-right" },
       value === null
-        ? h("span", { class: "text-[var(--sp-warn)]" }, "Not established")
+        ? h("span", { class: "text-[var(--sp-ink-3)]", "aria-label": "Not found" }, "—")
         : on
           ? shown(key, value)
           : h("span", { class: "text-[var(--sp-ink-3)]" }, shown(key, value)),
     ),
-    h(
+    value === null
+      ? h("div")
+      : h(
       "div",
       { class: "min-w-0 sm:text-right" },
       h(
@@ -2531,45 +2503,11 @@ function recordLine(c, key) {
   );
 }
 
-function recordSection(c, section) {
-  const lines = section.keys;
-  // The total counts only what has actually been brought into the record: a
-  // sum that quietly includes an unconfirmed figure reads as agreed when it is
-  // not. While any line is still outstanding the figure is marked as partial
-  // rather than presented as the household's income or assets.
-  const confirmedTotal = section.total
-    ? lines.reduce((sum, k) => {
-        const f = c.current.qualification.fields[k];
-        if (!used(c, k) || typeof f?.value !== "number") return sum;
-        return sum + f.value;
-      }, 0)
-    : null;
-  const whole = lines.every((k) => used(c, k));
-
+function recordList(c) {
   return h(
     "section",
     { class: "overflow-hidden rounded-[13px] border border-[var(--sp-line)] bg-[var(--sp-canvas)]" },
-    h(
-      "header",
-      { class: "flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--sp-line-soft)] px-4 py-3" },
-      h(
-        "div",
-        { class: "min-w-0" },
-        h("h3", { class: "text-[13px] font-bold" }, section.title),
-        h("p", { class: "mt-0.5 text-[11.5px] text-[var(--sp-ink-3)]" }, section.description),
-      ),
-      section.total
-        ? h(
-            "p",
-            {
-              class: whole ? "font-mono text-[12px] font-bold tabular-nums" : "font-mono text-[12px] font-bold tabular-nums text-[var(--sp-warn)]",
-              title: whole ? "Every figure in this section is confirmed." : "Only the confirmed figures are counted. This is not the whole section yet.",
-            },
-            whole ? dollars(confirmedTotal) : `${dollars(confirmedTotal)} so far`,
-          )
-        : null,
-    ),
-    h("ul", { class: "divide-y divide-[var(--sp-line-soft)]" }, ...lines.map((key) => recordLine(c, key))),
+    h("ul", { class: "divide-y divide-[var(--sp-line-soft)]" }, ...FIELD_ORDER.map((key) => recordLine(c, key))),
   );
 }
 
@@ -2591,31 +2529,8 @@ function renderRecord(c) {
 
   const offered = offeredFigures(c);
   const blocked = blockedFigures(c);
-  const blanks = blankFields(c);
   const stopped = canVerify(c);
   const errors = c.current.overview.errors;
-
-  const stats = StatRow(
-    Stat({
-      label: "Status",
-      value: c.verifiedAt ? "Verified" : "Draft",
-      tone: c.verifiedAt ? "good" : "warn",
-      note: c.verifiedAt ? formatDate(c.verifiedAt) : undefined,
-    }),
-    Stat({ label: "Figures", value: `${c.used.size}/${FIELD_KEYS.length}`, tone: "neutral", note: "brought into the record" }),
-    Stat({
-      label: "Not established",
-      value: blanks.length,
-      tone: blanks.length ? "bad" : "good",
-      note: blanks.length ? "left blank, not zero" : "none outstanding",
-    }),
-    Stat({
-      label: "Unconfirmed",
-      value: offered.length + blocked.length,
-      tone: offered.length + blocked.length ? "warn" : "good",
-      note: offered.length + blocked.length ? "nobody has signed off" : "all signed off",
-    }),
-  );
 
   return ProspectFrame(
     c,
@@ -2625,9 +2540,21 @@ function renderRecord(c) {
       description: "Every figure this household's documents produced, and the source behind each one.",
       actions: c.verifiedAt
         ? h("button", { type: "button", class: BTN_QUIET, onclick: () => { c.verifiedAt = null; render(); } }, "Reopen the record")
-        : null,
+        : h(
+            "button",
+            {
+              type: "button",
+              class: BTN_PRIMARY,
+              "data-key": "record:save",
+              disabled: Boolean(stopped),
+              onclick: () => {
+                c.verifiedAt = new Date().toISOString();
+                render();
+              },
+            },
+            "Save & continue",
+          ),
     },
-    stats,
     c.verifiedAt
       ? h(
           "div",
@@ -2670,29 +2597,13 @@ function renderRecord(c) {
           Alert("warn", `${errors} file${errors === 1 ? "" : "s"} could not be processed. Remove and upload again if needed.`),
         )
       : null,
-    h("div", { class: "grid gap-4" }, ...SECTIONS.map((s) => recordSection(c, s))),
+    recordList(c),
     blocked.length ? h("section", { class: "mt-4" }, proposedFigures(c, blocked)) : null,
-    h(
-      "section",
-      { class: "mt-4 grid gap-2" },
-      c.verifiedAt
-        ? h("p", { class: "text-[12px] font-semibold text-[var(--sp-good)]" }, `Saved ${formatDate(c.verifiedAt)}.`)
-        : h(
-            "button",
-            {
-              type: "button",
-              class: `justify-self-start ${BTN_PRIMARY}`,
-              "data-key": "record:save",
-              disabled: Boolean(stopped),
-              onclick: () => {
-                c.verifiedAt = new Date().toISOString();
-                render();
-              },
-            },
-            "Save & continue",
-          ),
-      stopped ? h("p", { class: "text-[11px] leading-relaxed text-[var(--sp-ink-3)]" }, stopped) : null,
-    ),
+    c.verifiedAt
+      ? h("p", { class: "mt-4 text-right text-[12px] font-semibold text-[var(--sp-good)]" }, `Saved ${formatDate(c.verifiedAt)}.`)
+      : stopped
+        ? h("p", { class: "mt-4 text-right text-[11px] leading-relaxed text-[var(--sp-ink-3)]" }, stopped)
+        : null,
     h(
       "p",
       { class: "mt-3 text-[11px] leading-relaxed text-[var(--sp-ink-3)]" },
@@ -2731,10 +2642,11 @@ function confirmFigures(c, offered) {
           {},
           h(
             "label",
-            { class: "flex flex-wrap items-center gap-2.5 rounded-[9px] px-2 py-2 hover:bg-[var(--sp-raise)]" },
+            // Three columns: tick box, name with its sources underneath (wrapping), value that never shrinks.
+            { class: "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-[9px] px-2 py-2 hover:bg-[var(--sp-raise)]" },
             h("input", {
               type: "checkbox",
-              class: "h-4 w-4 shrink-0 accent-[var(--sp-accent)]",
+              class: "mt-[1px] h-4 w-4 shrink-0 accent-[var(--sp-accent)]",
               checked: c.ticking.has(i.key),
               "data-key": `tick:${i.key}`,
               onchange: (e) => {
@@ -2743,9 +2655,13 @@ function confirmFigures(c, offered) {
                 render();
               },
             }),
-            h("span", { class: "min-w-0 flex-1 text-[12.5px] font-semibold" }, i.label),
-            h("span", { class: "truncate font-mono text-[10.5px] text-[var(--sp-ink-4)]", title: i.files.join(", ") }, i.files.join(", ")),
-            h("span", { class: "font-mono text-[12.5px] font-semibold tabular-nums" }, shown(i.key, i.value, true)),
+            h(
+              "span",
+              { class: "min-w-0" },
+              h("span", { class: "block text-[12.5px] font-semibold break-words" }, i.label),
+              h("span", { class: "mt-0.5 block font-mono text-[10.5px] leading-snug break-words text-[var(--sp-ink-3)]" }, i.files.join(", ")),
+            ),
+            h("span", { class: "pl-2 text-right font-mono text-[12.5px] font-semibold whitespace-nowrap tabular-nums" }, shown(i.key, i.value, true)),
           ),
         ),
       ),
