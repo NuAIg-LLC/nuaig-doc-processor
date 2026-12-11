@@ -1760,10 +1760,11 @@ function figureCard(c, d, f) {
 
 function docMark(c, d) {
   const mine = c.decisions[d.id];
-  if (mine === "approve") return ["good", "Confirmed"];
+  // The same words the Documents screen uses: Verified, Needs review, Rejected.
+  if (mine === "approve") return ["good", "Verified"];
   if (mine === "reject") return ["bad", "Rejected"];
-  if (d.decision === "not_relevant" && d.category === "power_of_attorney") return ["neutral", "Supporting"];
-  return VALIDATION[d.decision] || ["neutral", "Unknown"];
+  if (d.decision === "not_relevant" && d.category === "power_of_attorney") return ["neutral", "Supporting document"];
+  return d.extractedFields ? ["warn", "Needs review"] : ["bad", "Rejected"];
 }
 
 /* ───────────── review, screen one: the documents waiting for you ───────────── */
@@ -1879,7 +1880,7 @@ function reviewList() {
           "div",
           { class: "flex flex-wrap items-center gap-2" },
           h("span", { class: "break-all text-[14px] font-extrabold tracking-[-0.01em]" }, d.filename),
-          d.extractedFields ? null : Chip(VALIDATION[d.decision] || ["neutral", "Unknown"]),
+          d.extractedFields ? null : Chip(docMark(ownerOf(d), d)),
         ),
         h(
           "p",
@@ -2246,7 +2247,7 @@ function documentBody(c, d) {
     h(
       "div",
       { class: "mb-3 flex flex-wrap items-center gap-2" },
-      Chip(VALIDATION[d.decision]),
+      Chip(docMark(c, d)),
       ...d.checks.map((check) =>
         h(
           "span",
@@ -2305,7 +2306,7 @@ function documentBody(c, d) {
       h(
         "div",
         { class: "flex flex-wrap items-center gap-2" },
-        mine ? Chip(mine === "approve" ? ["good", "Confirmed"] : ["bad", "Rejected"]) : null,
+        mine ? Chip(docMark(c, d)) : null,
         mine
           ? h("button", { type: "button", class: BTN_QUIET, "data-key": `edit:${d.id}`, onclick: () => reopen(c, d.id) }, "Edit")
           : h(
