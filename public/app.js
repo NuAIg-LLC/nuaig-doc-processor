@@ -69,6 +69,8 @@ function newHousehold(fields) {
     figDraft: {}, // documentId -> { ref: value | null } typed but not verified yet
     used: new Set(), // field keys the reviewer has brought into the record
     ticking: new Set(), // field keys ticked but not yet submitted
+    tickLines: new Set(), // individual line items ticked: "key::docId::ref"
+    recordTab: null, // the feature tab open in the record's tick-off box
     rules: defaultRules(),
     base: null, // what the rules say on their own
     current: null, // with the reviewer's decisions and entries
@@ -832,6 +834,7 @@ function caseChanged(c) {
   c.verifiedAt = null;
   c.used = new Set(); // figures are chosen again after a change
   c.ticking = new Set();
+  c.tickLines = new Set();
 }
 
 async function post(body) {
@@ -916,6 +919,7 @@ function reopen(c, id) {
 function setUsed(c, keys, on) {
   for (const k of keys) (on ? c.used.add(k) : c.used.delete(k));
   for (const k of keys) c.ticking.delete(k);
+  for (const line of [...c.tickLines]) if (keys.includes(line.split("::")[0])) c.tickLines.delete(line);
   c.verifiedAt = null;
   render();
 }
@@ -2620,7 +2624,150 @@ function renderRecord(c) {
  * Nothing is ticked by default. A list of pre-ticked figures with an Accept
  * button is a list nobody reads.
  */
+/** The individual lines behind each offered figure, from documents that were verified. */
+function lineItems(c, key) {
+  const f = c.current.qualification.fields[key];
+  return f.sources
+    .filter((s) => c.decisions[s.documentId] === "approve")
+    .map((s) => {
+      const doc = c.base.documents.find((d) => d.id === s.documentId);
+      const gross = s.amount;
+      const net = s.counted && s.net != null ? s.net : gross;
+      const note = s.note || "";
+      const colon = note.indexOf(": ");
+      const why = colon > 0 && (note.indexOf("(") === -1 || colon < note.indexOf("(")) ? note.slice(colon + 2) : note;
+      const parts = [];
+      if (!s.counted) parts.push(whyNotCounted(c, doc, s));
+      else if (net !== gross) parts.push(`Statement ${shown(key, gross, true)}, counted at ${shown(key, net, true)} (${why.replace(/^balance /, "reduced: balance ")})`);
+      else parts.push(why ? `Counted in full · ${why}` : "Counted in full");
+      if (s.edited && s.originalAmount != null) parts.push(`edited by you, was ${shown(key, s.originalAmount, true)}`);
+      const shownKey = key === "monthsSinceLargestTransfer" ? "recentTransfers" : key;
+      return { id: `${key}::${s.documentId}::${s.ref}`, key, shownKey, file: s.filename, counted: s.counted, value: s.counted ? net : gross, text: parts.join(" · ") };
+    });
+}
+
 function confirmFigures(c, offered) {
+  const keys = offered.map((i) => i.key);
+  const lines = Object.fromEntries(keys.map((k) => [k, lineItems(c, k)]));
+  // A feature is ready to bring in when every line that counts has been ticked.
+  const sync = (key) => {
+    const must = lines[key].filter((l) => l.counted);
+    if (must.length && must.every((l) => c.tickLines.has(l.id))) c.ticking.add(key);
+    else c.ticking.delete(key);
+  };
+
+  const tickAll = (key) => {
+    const must = lines[key].filter((l) => l.counted);
+    const all = must.every((l) => c.tickLines.has(l.id));
+    for (const l of must) (all ? c.tickLines.delete(l.id) : c.tickLines.add(l.id));
+    sync(key);
+    render();
+  };
+
+  // One tab per feature, one card per value from each document underneath (the v4 tab design).
+  const tabbedFeatures = () => {
+    if (!keys.includes(c.recordTab)) c.recordTab = keys[0];
+    const key = c.recordTab;
+    const own = lines[key];
+    const countedLines = own.filter((l) => l.counted);
+    const done = countedLines.filter((l) => c.tickLines.has(l.id)).length;
+    const ready = countedLines.length > 0 && done === countedLines.length;
+    const field = c.current.qualification.fields[key];
+
+    const tab = (k) => {
+      const mine = lines[k].filter((l) => l.counted);
+      const all = mine.length > 0 && mine.every((l) => c.tickLines.has(l.id));
+      const on = k === key;
+      return h(
+        "button",
+        {
+          type: "button",
+          role: "tab",
+          "aria-selected": String(on),
+          "data-key": `featuretab:${k}`,
+          class: on
+            ? "grid max-w-[16rem] flex-none grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 rounded-t-[10px] border border-b-0 border-[var(--sp-line)] bg-[var(--sp-canvas)] px-3 py-2 text-left shadow-[inset_0_2px_0_var(--sp-accent)]"
+            : "grid max-w-[16rem] flex-none grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 rounded-t-[10px] border border-b-0 border-transparent px-3 py-2 text-left hover:bg-[var(--sp-canvas)]/60",
+          onclick: () => {
+            c.recordTab = k;
+            render();
+          },
+        },
+        h(
+          "span",
+          {
+            class: all
+              ? "row-span-2 grid h-[22px] w-[22px] place-items-center rounded-full bg-[var(--sp-good-soft)] text-[12px] font-extrabold text-[var(--sp-good)]"
+              : "row-span-2 grid h-[22px] w-[22px] place-items-center rounded-full bg-[var(--sp-warn-soft)] text-[12px] font-extrabold text-[var(--sp-warn)]",
+          },
+          all ? "✓" : "•",
+        ),
+        h("span", { class: "truncate text-[12.5px] font-bold" }, c.current.qualification.fields[k].label),
+        h("small", { class: "truncate text-[11px] text-[var(--sp-ink-3)]" }, `${mine.filter((l) => c.tickLines.has(l.id)).length} of ${mine.length} ticked`),
+      );
+    };
+
+    return h(
+      "div",
+      { class: "overflow-hidden rounded-[13px] border border-[var(--sp-line)] bg-[var(--sp-canvas)]" },
+      h("div", { role: "tablist", class: "flex gap-1.5 overflow-x-auto border-b border-[var(--sp-line)] bg-[var(--sp-raise)] px-2.5 pt-2.5" }, ...keys.map(tab)),
+      h(
+        "div",
+        { role: "tabpanel", class: "grid gap-3 p-4" },
+        h(
+          "div",
+          { class: "flex flex-wrap items-center justify-between gap-2" },
+          h(
+            "div",
+            {},
+            h("h4", { class: "text-[14px] font-extrabold tracking-[-0.01em]" }, field.label),
+            h(
+              "p",
+              { class: "text-[11.5px] text-[var(--sp-ink-3)]" },
+              `${done} of ${countedLines.length} counted value${countedLines.length === 1 ? "" : "s"} ticked · total ${shown(key, field.value, true)}`,
+            ),
+          ),
+          h("button", { type: "button", class: "text-[11.5px] font-bold text-[var(--sp-accent-ink)] hover:underline", onclick: () => tickAll(key) }, ready ? "Clear" : "Tick all"),
+        ),
+        h(
+          "div",
+          { class: "grid gap-2 sm:grid-cols-2" },
+          ...own.map((l) =>
+            h(
+              "label",
+              {
+                class: l.counted
+                  ? "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-[11px] border border-[var(--sp-line)] bg-[var(--sp-canvas)] px-3 py-2.5 hover:border-[var(--sp-ink-4)]"
+                  : "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-[11px] border border-dashed border-[var(--sp-line)] bg-[var(--sp-canvas)] px-3 py-2.5 opacity-75",
+              },
+              l.counted
+                ? h("input", {
+                    type: "checkbox",
+                    class: "mt-[1px] h-4 w-4 shrink-0 accent-[var(--sp-accent)]",
+                    checked: c.tickLines.has(l.id),
+                    "data-key": `tick:${l.id}`,
+                    onchange: (e) => {
+                      if (e.target.checked) c.tickLines.add(l.id);
+                      else c.tickLines.delete(l.id);
+                      sync(key);
+                      render();
+                    },
+                  })
+                : h("span", { class: "mt-[1px] h-4 w-4 shrink-0 rounded-[4px] border border-dashed border-[var(--sp-ink-4)]", "aria-hidden": "true" }),
+              h(
+                "span",
+                { class: "min-w-0" },
+                h("span", { class: "block font-mono text-[10.5px] leading-snug break-words text-[var(--sp-ink-3)]" }, l.file),
+                h("span", { class: "mt-1 block text-[11.5px] leading-relaxed break-words text-[var(--sp-ink-2)]" }, l.text),
+              ),
+              h("span", { class: "pl-2 text-right font-mono text-[12.5px] font-semibold whitespace-nowrap tabular-nums" }, shown(l.shownKey, l.value, true)),
+            ),
+          ),
+        ),
+      ),
+    );
+  };
+
   return h(
     "form",
     {
@@ -2633,41 +2780,9 @@ function confirmFigures(c, offered) {
     h(
       "p",
       { class: "max-w-[76ch] text-[12px] leading-relaxed text-[var(--sp-ink-2)]" },
-      "Tick each figure you have checked against the document behind it. The record cannot be verified while any remain.",
+      "Each card is one value from one document. Tick every counted value you have checked against its document. A feature is brought in when all of its counted values are ticked. Cards marked Not counted show where a value was left out so it is not counted twice.",
     ),
-    h(
-      "ul",
-      { class: "grid gap-1" },
-      ...offered.map((i) =>
-        h(
-          "li",
-          {},
-          h(
-            "label",
-            // Three columns: tick box, name with its sources underneath (wrapping), value that never shrinks.
-            { class: "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-[9px] px-2 py-2 hover:bg-[var(--sp-raise)]" },
-            h("input", {
-              type: "checkbox",
-              class: "mt-[1px] h-4 w-4 shrink-0 accent-[var(--sp-accent)]",
-              checked: c.ticking.has(i.key),
-              "data-key": `tick:${i.key}`,
-              onchange: (e) => {
-                if (e.target.checked) c.ticking.add(i.key);
-                else c.ticking.delete(i.key);
-                render();
-              },
-            }),
-            h(
-              "span",
-              { class: "min-w-0" },
-              h("span", { class: "block text-[12.5px] font-semibold break-words" }, i.label),
-              h("span", { class: "mt-0.5 block font-mono text-[10.5px] leading-snug break-words text-[var(--sp-ink-3)]" }, i.files.join(", ")),
-            ),
-            h("span", { class: "pl-2 text-right font-mono text-[12.5px] font-semibold whitespace-nowrap tabular-nums" }, shown(i.key, i.value, true)),
-          ),
-        ),
-      ),
-    ),
+    tabbedFeatures(),
     h(
       "div",
       { class: "flex flex-wrap items-center gap-2" },
@@ -2681,7 +2796,7 @@ function confirmFigures(c, offered) {
         {
           type: "button",
           class: "text-[11.5px] font-bold text-[var(--sp-accent-ink)] hover:underline",
-          onclick: () => setUsed(c, offered.map((i) => i.key), true),
+          onclick: () => setUsed(c, keys, true),
         },
         `Confirm all ${offered.length}`,
       ),

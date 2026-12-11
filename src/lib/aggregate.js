@@ -167,6 +167,7 @@ function netWorth(a, settings) {
   }
   if (a.accountType === "retirement") {
     const rate = settings.retirementTaxRate;
+    if (!rate) return { value: b, how: "" };
     return { value: Math.round(b * (1 - rate) * 100) / 100, how: `balance less ${pct(rate)} income tax on withdrawal` };
   }
   if (a.accountType === "annuity") {

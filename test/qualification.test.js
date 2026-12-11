@@ -167,7 +167,8 @@ test("assets: a CD counts at its balance less the early-withdrawal penalty", () 
 });
 
 test("assets: a retirement account counts after tax, a policy at cash value", () => {
-  assert.strictEqual(liquid({ account_type: "retirement" }).value, 39000);
+  assert.strictEqual(liquid({ account_type: "retirement" }).value, 50000); // no tax is taken off for now
+  assert.strictEqual(field(evaluateCase({ case: { ...CASE, settings: { retirementTaxRate: 0.22 } }, files: [acct({ account_type: "retirement" })] }), "liquidAssets").value, 39000); // unless a rate is set
   assert.strictEqual(liquid({ account_type: "life_insurance", policy_loan: 5000 }).value, 45000);
 });
 
